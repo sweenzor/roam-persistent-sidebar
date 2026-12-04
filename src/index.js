@@ -94,7 +94,7 @@ function settingsPanel(extensionAPI) {
       {
         id: 'log',
         name: 'Sidebar log',
-        description: 'Add every window opened in or closed from the right sidebar to the sidebar log page, with the time.',
+        description: 'Add every window opened in, closed from, pinned or unpinned in the right sidebar to the sidebar log page, with the time.',
         action: { type: 'switch' },
       },
       {

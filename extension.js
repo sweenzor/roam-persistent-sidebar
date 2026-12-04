@@ -159,8 +159,11 @@ function changes(before, after, titleOf) {
     let n = edited;
     return list.filter((w) => !(search(w) && n-- > 0));
   };
+  const pinnedBefore = new Map(before.map((w) => [windowKey(w), !!w.pinned]));
+  const kept = after.filter((w) => was.has(windowKey(w)) && pinnedBefore.get(windowKey(w)) !== !!w.pinned);
   return [
     ...skip(opened).map((w) => `Opened ${describeWindow(w, titleOf)}`),
+    ...kept.map((w) => `${w.pinned ? "Pinned" : "Unpinned"} ${describeWindow(w, titleOf)}`),
     ...skip(closed).map((w) => `Closed ${describeWindow(w, titleOf)}`)
   ];
 }
@@ -301,7 +304,7 @@ function settingsPanel(extensionAPI) {
       {
         id: "log",
         name: "Sidebar log",
-        description: "Add every window opened in or closed from the right sidebar to the sidebar log page, with the time.",
+        description: "Add every window opened in, closed from, pinned or unpinned in the right sidebar to the sidebar log page, with the time.",
         action: { type: "switch" }
       },
       {

@@ -13,10 +13,22 @@ test('lists opened and closed windows in Roam\'s words', () => {
   ]);
 });
 
-test('moving, collapsing or pinning a window is not logged', () => {
-  const a = [{ type: 'outline', uid: 'p1', collapsed: false }, { type: 'block', uid: 'b1', pinned: false }];
+test('moving or collapsing a window is not logged', () => {
+  const a = [{ type: 'outline', uid: 'p1', collapsed: false }, { type: 'block', uid: 'b1', pinned: true }];
   const b = [{ type: 'block', uid: 'b1', pinned: true }, { type: 'outline', uid: 'p1', collapsed: true }];
   assert.deepEqual(changes(a, b, titleOf), []);
+});
+
+test('pinning and unpinning a window is logged in Roam\'s words', () => {
+  const a = [{ type: 'outline', uid: 'p1', pinned: false }, { type: 'block', uid: 'b1', pinned: true }, { type: 'search-query', query: 'todo', pinned: false }, { type: 'mentions', uid: 'p2', pinned: false }];
+  const b = [{ type: 'block', uid: 'b1', pinned: false }, { type: 'outline', uid: 'p1', pinned: true }, { type: 'search-query', query: 'todo', pinned: true }, { type: 'mentions', uid: 'p2', pinned: false }];
+  assert.deepEqual(changes(a, b, titleOf), ['Unpinned ((b1))', 'Pinned [[Alpha]]', 'Pinned Search: `todo`']);
+  // A window opened pinned or closed while pinned is only opened or closed.
+  assert.deepEqual(changes([], [{ type: 'outline', uid: 'p1', pinned: true }], titleOf), ['Opened [[Alpha]]']);
+  assert.deepEqual(changes([{ type: 'outline', uid: 'p1', pinned: true }], [], titleOf), ['Closed [[Alpha]]']);
+  // Opened, pinned and closed in one change come in that order.
+  assert.deepEqual(changes([{ type: 'outline', uid: 'p1', pinned: false }, { type: 'graph', uid: 'p2' }], [{ type: 'block', uid: 'b1' }, { type: 'outline', uid: 'p1', pinned: true }], titleOf),
+    ['Opened ((b1))', 'Pinned [[Alpha]]', 'Closed Graph of [[Beta]]']);
 });
 
 test('search text goes in as inline code, so nothing typed into a search is read as Roam markup', () => {

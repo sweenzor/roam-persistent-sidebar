@@ -1,4 +1,4 @@
-// The optional sidebar log: every window opened in or closed from the right sidebar, written to a Roam
+// The optional sidebar log: every window opened in, closed from, pinned or unpinned in the right sidebar, written to a Roam
 // page as it happens. One block per day, linked to that day's daily note, then one block per change with
 // the time, worded like the window headers in Roam's sidebar.
 import { windowKey } from './sidebar.js';
@@ -26,7 +26,7 @@ export function describeWindow(w, titleOf) {
 }
 
 /**
- * The windows opened and closed between two saved states, as log lines. A search window's text is part
+ * The windows opened, closed, pinned and unpinned between two saved states, as log lines. A search window's text is part
  * of what tells it apart, so typing in an open search looks like one search closing and another opening;
  * a search gone and a search new in the same change are taken as that one window, and not logged.
  */
@@ -36,8 +36,11 @@ export function changes(before, after, titleOf) {
   const search = (w) => w.type === 'search-query';
   const edited = Math.min(opened.filter(search).length, closed.filter(search).length);
   const skip = (list) => { let n = edited; return list.filter((w) => !(search(w) && n-- > 0)); };
+  const pinnedBefore = new Map(before.map((w) => [windowKey(w), !!w.pinned]));
+  const kept = after.filter((w) => was.has(windowKey(w)) && pinnedBefore.get(windowKey(w)) !== !!w.pinned);
   return [
     ...skip(opened).map((w) => `Opened ${describeWindow(w, titleOf)}`),
+    ...kept.map((w) => `${w.pinned ? 'Pinned' : 'Unpinned'} ${describeWindow(w, titleOf)}`),
     ...skip(closed).map((w) => `Closed ${describeWindow(w, titleOf)}`),
   ];
 }
