@@ -18,7 +18,9 @@ DISPLAY=:99 node test/real-roam/run.mjs   # real Roam desktop app; ROAM_EMAIL/RO
 Before every release: each feature has a section and a screenshot in `README.md`, and the screenshots are
 retaken for that release. Run the Screenshots workflow on the release branch (`test/real-roam/screenshots.mjs`,
 signed in to the test graph): it commits the pictures to `docs/images` and points the README's image links at
-that commit. A new feature needs a new picture in that script. Then bump `source_commit` in the Depot listing
+that commit. A new feature needs a new picture in that script. The README opens with `docs/images/demo.gif`, recorded by
+the Demo GIF workflow (`test/real-roam/demo-gif.mjs`, run by hand like Screenshots; it re-pins the link):
+re-record it when a release changes what it shows. Then bump `source_commit` in the Depot listing
 (`extensions/sweenzor/roam-persistent-sidebar.json` in the fork sweenzor/roam-depot) to the merged commit on `main`.
 
 ## Layout

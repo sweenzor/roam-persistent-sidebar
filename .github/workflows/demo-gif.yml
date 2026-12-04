@@ -1,6 +1,7 @@
 # Records the demo GIF of Persistent Sidebar (for release announcements) in Roam's real desktop app, signed in
-# to the hosted test graph, commits it to docs/images/demo.gif on the branch it ran for and points the README's link at that commit. Every frame is read for an
-# email address first; a GIF with one is never committed. See test/real-roam/demo-gif.mjs.
+# to the hosted test graph, commits it to docs/images/demo.gif on the branch it ran for and points the
+# README's link at that commit. Every frame is read for an email address first; a GIF with one is never
+# committed. See test/real-roam/demo-gif.mjs.
 name: Demo GIF
 
 # Run by hand (Actions -> Demo GIF -> Run workflow) before a release, like Screenshots.
@@ -95,7 +96,7 @@ jobs:
             ffmpeg -loglevel error -i "$g" -vf "fps=2,scale=iw*2:-1" "$RUNNER_TEMP/ocr/%04d.png"
             for f in "$RUNNER_TEMP"/ocr/*.png; do
               if tesseract "$f" - 2>/dev/null | grep -qE '[A-Za-z0-9._%+-]+ ?@ ?[A-Za-z0-9-]+\.[A-Za-z]{2,}'; then
-                echo "::error::$g shows an email address (frame $(basename "$f")): not committed"; rm -f "$g" "${g%.gif}.mp4"; break
+                echo "::error::$g shows an email address (frame $(basename "$f")): not committed"; git checkout -- "$g"; exit 1
               fi
             done
           done
