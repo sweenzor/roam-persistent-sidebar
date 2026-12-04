@@ -43,7 +43,8 @@ block in the sidebar was deleted in the meantime, its window is left out.
 
 ## Sidebar log
 
-The sidebar log is an optional record of everything you open in and close from the right sidebar. It's
+The sidebar log is an optional record of everything you open in, close from, pin or unpin in the right
+sidebar. It's
 **off unless you turn it on**.
 
 Turn it on in **Settings → Persistent Sidebar**:
@@ -52,15 +53,15 @@ Turn it on in **Settings → Persistent Sidebar**:
 
 | Setting | What it does | To start with |
 | --- | --- | --- |
-| **Sidebar log** | Adds every window opened in or closed from the right sidebar to the sidebar log page, with the time. | Off |
+| **Sidebar log** | Adds every window opened in, closed from, pinned or unpinned in the right sidebar to the sidebar log page, with the time. | Off |
 | **Sidebar log page** | The page the log is added to. Type another page's name to use that page. | Empty, which means the page **Sidebar Log** |
 
 ### What the log looks like
 
 Each day gets one block that links to that day's daily note. Under it there's one line for each window you
-opened or closed, with the time:
+opened, closed, pinned or unpinned, with the time:
 
-![The Sidebar Log page: a block for the day, and under it one line for each window opened or closed](https://raw.githubusercontent.com/sweenzor/roam-persistent-sidebar/0d9a725e4508e7586ff3536d2a3b34322d75b7c7/docs/images/sidebar-log.png)
+![The Sidebar Log page: a block for the day, and under it one line for each window opened, closed, pinned or unpinned](https://raw.githubusercontent.com/sweenzor/roam-persistent-sidebar/0d9a725e4508e7586ff3536d2a3b34322d75b7c7/docs/images/sidebar-log.png)
 
 The lines are worded like the window headers in Roam's sidebar:
 
@@ -68,6 +69,8 @@ The lines are worded like the window headers in Roam's sidebar:
 | --- | --- |
 | Open a page | `14:05 Opened [[Alfama]]` |
 | Open a block | `14:06 Opened ((block))`, as a block reference |
+| Pin a window | `14:07 Pinned [[Alfama]]` |
+| Unpin a window | `14:08 Unpinned [[Packing list]]` |
 | Close the references to a page | `14:20 Closed References to: [[Sintra]]` |
 | Close a graph view | `14:21 Closed Graph of [[Lisbon trip]]` |
 | Close a search | ``14:21 Closed Search: `train` ``, with the search text as code |

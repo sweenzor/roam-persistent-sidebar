@@ -175,16 +175,20 @@ async function main() {
     },
   });
 
-  // 4. The log: open one window and close two, then look at the log page.
+  // 4. The log: open one window, pin it, unpin another and close two, then look at the log page.
   await sb(`
     await sb.addWindow({ window: w('outline:' + arg.Alfama) });
+    await new Promise((r) => setTimeout(r, 1500));
+    await sb.pinWindow({ window: w('outline:' + arg.Alfama) });
+    await new Promise((r) => setTimeout(r, 1500));
+    await sb.unpinWindow({ window: w('outline:' + arg['Packing list']) });
     await new Promise((r) => setTimeout(r, 1500));
     await sb.removeWindow({ window: w('search-query:train') });
     await new Promise((r) => setTimeout(r, 1500));
     await sb.removeWindow({ window: w('graph:' + arg['Lisbon trip']) });`, u);
-  await waitFor('three lines in the log', () => evalIn((title) => {
+  await waitFor('five lines in the log', () => evalIn((title) => {
     const page = window.roamAlphaAPI.data.pull('[{:block/children [{:block/children [:block/string]}]}]', [':node/title', title]);
-    return (page?.[':block/children'] ?? []).flatMap((d) => d[':block/children'] ?? []).length >= 3;
+    return (page?.[':block/children'] ?? []).flatMap((d) => d[':block/children'] ?? []).length >= 5;
   }, LOG_PAGE), 15000);
   await openPage(LOG_PAGE);
   await snap('sidebar-log', await windowBox());

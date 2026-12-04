@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Sidebar log: pinning and unpinning a window is logged too, as `Pinned [[Page]]` and `Unpinned [[Page]]`.
+
 ## 0.1.0
 
 - First release. Keeps every window in the right sidebar, with its order and whether it's collapsed or

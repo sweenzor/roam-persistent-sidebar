@@ -227,6 +227,18 @@ async function main() {
     const today = await evalIn(() => `[[${window.roamAlphaAPI.util.dateToPageTitle(new Date())}]]`);
     const day = await logDay(LOG_PAGE);
     check('The day in the log links to the daily note page', day === today, day ?? 'no day block');
+    // Pinning and unpinning a window is logged too.
+    const p0 = (await logLines()).length;
+    await sb(`await sb.addWindow({ window: w('outline:' + arg.b) }); await new Promise((r) => setTimeout(r, 1500));
+      await sb.pinWindow({ window: w('outline:' + arg.b) }); await new Promise((r) => setTimeout(r, 1500));
+      await sb.unpinWindow({ window: w('outline:' + arg.b) }); await new Promise((r) => setTimeout(r, 1500));
+      await sb.removeWindow({ window: w('outline:' + arg.b) });`, t);
+    const pinWant = ['Opened', 'Pinned', 'Unpinned', 'Closed'].map((v) => `${v} [[${OTHER_PAGE}]]`);
+    const pinned = await waitFor('the pin log entries', async () => {
+      const lines = (await logLines()).slice(p0).map((l) => l.replace(/^\d\d:\d\d /, ''));
+      return lines.length >= 4 && lines;
+    }, 15000).catch(async () => (await logLines()).slice(p0).map((l) => l.replace(/^\d\d:\d\d /, '')));
+    check('Pinning and unpinning a window adds Pinned and Unpinned lines, between Opened and Closed', JSON.stringify(pinned) === JSON.stringify(pinWant), pinned.join(' / ') || 'no entries');
     await evalIn((title) => window.roamAlphaAPI.ui.mainWindow.openPage({ page: { title } }), LOG_PAGE);
     await sleep(1500);
     await shot('sidebar-log-page');
