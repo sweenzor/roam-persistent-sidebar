@@ -123,3 +123,23 @@ Report problems or ideas at
 [github.com/sweenzor/roam-persistent-sidebar/issues](https://github.com/sweenzor/roam-persistent-sidebar/issues).
 The source code and changelog are at
 [github.com/sweenzor/roam-persistent-sidebar](https://github.com/sweenzor/roam-persistent-sidebar).
+
+## Development
+
+```
+npm install
+npm test         # unit tests
+npm run build    # writes extension.js
+```
+
+`extension.js` is committed, and the Tests workflow fails when it differs from a fresh build, so commit it
+after every change. `./build.sh` is what Roam Depot runs.
+
+To load a build in Roam: Settings > Roam Depot > enable developer mode, then under Developer Extensions
+load this folder, or by URL (the link icon) the build on `main`:
+
+```
+https://raw.githubusercontent.com/sweenzor/roam-persistent-sidebar/main/
+```
+
+Any branch or commit works in place of `main`.

@@ -9,9 +9,14 @@ sweenzor/roam-autopin. Optional sidebar log writes opened/closed windows to the 
 ```
 npm install
 npm test         # node --test, fake roamAlphaAPI
-npm run build    # esbuild src/index.js -> dist/extension.js (load dist/ as a Roam Depot developer extension)
+npm run build    # esbuild src/index.js -> extension.js at the root, committed
 DISPLAY=:99 node test/real-roam/run.mjs   # real Roam desktop app; ROAM_EMAIL/ROAM_PASSWORD to sign in, else public help graph
 ```
+
+`extension.js` is committed next to README.md and CHANGELOG.md, so a Roam Depot developer extension loads
+by URL: `https://raw.githubusercontent.com/sweenzor/roam-persistent-sidebar/main/` (any branch or commit for
+`main`). The Tests workflow fails when it differs from a fresh build: rebuild and commit it with every change
+to `src/`. `build.sh` (what Roam Depot runs) is `npm ci` and `npm run build`.
 
 ## Releasing to Roam Depot
 
