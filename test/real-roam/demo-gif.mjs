@@ -2,7 +2,7 @@
 // signed in to the hosted test graph with the build loaded through Roam Depot's developer mode: pages
 // opened in the right sidebar, Roam quit and started again, the sidebar back as it was.
 //
-//   DISPLAY=:99 ROAM_EMAIL=… ROAM_PASSWORD=… OUT=demo node test/real-roam/demo-gif.mjs
+//   DISPLAY=:99 ROAM_EMAIL=… ROAM_PASSWORD=… OUT=docs/images node test/real-roam/demo-gif.mjs
 //
 // Same made-up trip pages as screenshots.mjs. See .github/workflows/demo-gif.yml.
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ const EMAIL = process.env.ROAM_EMAIL, PASSWORD = process.env.ROAM_PASSWORD;
 delete process.env.ROAM_EMAIL; delete process.env.ROAM_PASSWORD;
 const GRAPH = process.env.ROAM_GRAPH || 'vault-spike-hosted';
 const DIST = path.resolve(process.env.DIST || path.join(import.meta.dirname, '../../dist'));
-const OUT = path.resolve(process.env.OUT || 'demo');
+const OUT = path.resolve(process.env.OUT || 'docs/images');
 const KEY = `persistent-sidebar:hosted:${GRAPH}`;
 const WIDTH = 1280, HEIGHT = 800;
 
@@ -141,7 +141,7 @@ async function main() {
   rec.pause();
   const order = await evalIn(() => window.roamAlphaAPI.ui.rightSidebar.getWindows().map((w) => w['page-uid'] ?? w['block-uid']));
   log('restored windows', order.length);
-  const size = rec.finish(path.join(OUT, 'persistent-sidebar.gif'));
+  const size = rec.finish(path.join(OUT, 'demo.gif'));
   log('gif', (size / 1e6).toFixed(1), 'MB');
 }
 

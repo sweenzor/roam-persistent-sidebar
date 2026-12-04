@@ -113,7 +113,7 @@ export class Recorder {
   async click(selector, opts) { const at = await this.centerOf(selector); await this.clickAt(at.x, at.y, opts); }
   async type(text, delay = 110) { for (const ch of text) { await this.page.keyboard.type(ch); await sleep(delay); } }
 
-  /** Writes the GIF (and an MP4 of the same) from the frames kept, at their real timing. */
+  /** Writes the GIF (and an MP4 of the same, not committed) from the frames kept, at their real timing. */
   finish(gif, { fps = 12, width = this.width, colors = 192 } = {}) {
     this.pause();
     const list = [];

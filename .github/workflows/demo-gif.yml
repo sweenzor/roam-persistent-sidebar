@@ -1,16 +1,11 @@
 # Records the demo GIF of Persistent Sidebar (for release announcements) in Roam's real desktop app, signed in
-# to the hosted test graph, and commits it to demo/ on the branch it ran for. Every frame is read for an
+# to the hosted test graph, commits it to docs/images/demo.gif on the branch it ran for and points the README's link at that commit. Every frame is read for an
 # email address first; a GIF with one is never committed. See test/real-roam/demo-gif.mjs.
 name: Demo GIF
 
+# Run by hand (Actions -> Demo GIF -> Run workflow) before a release, like Screenshots.
 on:
   workflow_dispatch:
-  push:
-    branches: ['claude/**']
-    paths:
-      - test/real-roam/demo-gif.mjs
-      - test/real-roam/recorder.mjs
-      - .github/workflows/demo-gif.yml
 
 permissions:
   contents: write
@@ -26,7 +21,7 @@ jobs:
     env:
       ROAM_VERSION: 0.0.42
       ROAM_DEB_SHA512: x9Ln56V7TlDO6zDcXK0AKDeAmz5LSX1oWpKbV6w7CUzbMc/LESJ7qLQs0Ap/nPpwPCf7jUypd0LS05SsJbD/HA==
-      OUT: ${{ github.workspace }}/demo
+      OUT: ${{ github.workspace }}/docs/images
       BRANCH: ${{ github.ref_name }}
     steps:
       - name: Check for the Roam test account secrets
@@ -95,7 +90,7 @@ jobs:
         run: |
           set -e
           mkdir -p "$RUNNER_TEMP/ocr"
-          for g in demo/*.gif; do
+          for g in docs/images/demo.gif; do
             rm -f "$RUNNER_TEMP"/ocr/*.png
             ffmpeg -loglevel error -i "$g" -vf "fps=2,scale=iw*2:-1" "$RUNNER_TEMP/ocr/%04d.png"
             for f in "$RUNNER_TEMP"/ocr/*.png; do
@@ -104,10 +99,13 @@ jobs:
               fi
             done
           done
-          ls -la demo
+          rm -f docs/images/demo.mp4
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add demo
+          git add docs/images/demo.gif
           git diff --cached --quiet && { echo "Nothing to commit."; exit 1; }
           git commit -m "Demo GIF"
+          sha=$(git rev-parse HEAD)
+          sed -i -E "s#(raw\.githubusercontent\.com/${GITHUB_REPOSITORY}/)[0-9a-f]{40}(/docs/images/demo\.gif)#\\1${sha}\\2#g" README.md
+          git diff --quiet README.md || git commit -m "Point the README at the new demo GIF" README.md
           git push origin "HEAD:${{ github.ref_name }}"
