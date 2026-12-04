@@ -4,7 +4,7 @@
 
 Everything in your right sidebar comes back after you restart Roam.
 
-![Roam just after a restart, with the same three windows back in the right sidebar](https://raw.githubusercontent.com/sweenzor/roam-persistent-sidebar/0d9a725e4508e7586ff3536d2a3b34322d75b7c7/docs/images/sidebar-restored.png)
+![Persistent Sidebar in Roam: three pages opened in the right sidebar, Roam quit and started again, and the same three windows back in the sidebar](https://raw.githubusercontent.com/sweenzor/roam-persistent-sidebar/1167593f755651f02a974fb288b52273700203c7/docs/images/demo.gif)
 
 </div>
 
@@ -19,8 +19,10 @@ Nothing is pinned for you. Nothing is written to your graph unless you turn on t
 1. Install **Persistent Sidebar** from Roam Depot.
 2. Use the right sidebar as usual. There's nothing to set up.
 
-The picture above is Roam just after it was quit and opened again: the two pages and the block that were in
+The picture below is Roam just after it was quit and opened again: the two pages and the block that were in
 the sidebar are back where they were.
+
+![Roam just after a restart, with the same three windows back in the right sidebar](https://raw.githubusercontent.com/sweenzor/roam-persistent-sidebar/0d9a725e4508e7586ff3536d2a3b34322d75b7c7/docs/images/sidebar-restored.png)
 
 To go back to Roam's normal sidebar, turn the extension off in **Settings → Roam Depot**.
 
