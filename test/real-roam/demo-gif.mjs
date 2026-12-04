@@ -126,13 +126,14 @@ async function main() {
   await waitFor('the sidebar to be saved', async () => (await savedCount()) === LINKS.length, 15000);
   await sleep(1000);
   await quitRoam('SIGTERM');
+  // recorded from the moment the graph shows: the extension then puts the sidebar back
   await start();
-  await closeToasts();
   await rec.attach(roam.page, cdp);
-  await rec.card('');
-  await rec.caption('Persistent Sidebar: back just as you left it');
+  await rec.caption('Roam opens again …');
   await rec.resume();
   await waitFor(`${LINKS.length} windows back in the sidebar`, async () => (await windowCount()) === LINKS.length, 30000);
+  await rec.hold(700);
+  await rec.caption('Persistent Sidebar: the sidebar is back as you left it');
   await sleep(800);
   await closeToasts();
   await rec.moveTo(WIDTH * 0.75, HEIGHT * 0.5, 600);

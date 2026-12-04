@@ -19,7 +19,7 @@ const OVERLAY = `(() => {
     @keyframes demo-ring{from{transform:scale(.3);opacity:1}to{transform:scale(1.3);opacity:0}}
     #demo-caption{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);z-index:2147483645;pointer-events:none;background:rgba(32,43,51,.92);color:#fff;font:600 19px/1.3 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;padding:10px 20px;border-radius:8px;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.25);transition:opacity .2s}
     #demo-caption:empty{opacity:0}
-    #demo-card{position:fixed;inset:0;z-index:2147483644;pointer-events:none;background:rgba(32,43,51,.82);color:#fff;display:flex;align-items:center;justify-content:center;font:600 30px/1.3 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;text-align:center}
+    #demo-card{position:fixed;inset:0;z-index:2147483644;pointer-events:none;background:rgba(32,43,51,.94);color:#fff;display:flex;align-items:center;justify-content:center;font:600 30px/1.3 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif;text-align:center}
     #demo-card:empty{display:none}\`;
   document.head.appendChild(css);
   const p = document.createElement('div');
