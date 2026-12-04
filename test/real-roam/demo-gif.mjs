@@ -17,7 +17,7 @@ import { Recorder } from './recorder.mjs';
 const EMAIL = process.env.ROAM_EMAIL, PASSWORD = process.env.ROAM_PASSWORD;
 delete process.env.ROAM_EMAIL; delete process.env.ROAM_PASSWORD;
 const GRAPH = process.env.ROAM_GRAPH || 'vault-spike-hosted';
-const DIST = path.resolve(process.env.DIST || path.join(import.meta.dirname, '../../dist'));
+const DIST = path.resolve(process.env.DIST || path.join(import.meta.dirname, '../..'));
 const OUT = path.resolve(process.env.OUT || 'docs/images');
 const KEY = `persistent-sidebar:hosted:${GRAPH}`;
 const WIDTH = 1280, HEIGHT = 800;
