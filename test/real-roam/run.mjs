@@ -298,19 +298,19 @@ async function main() {
 }
 
 // ---------- 7. a long sidebar ----------
-const LONG_PAGES = Array.from({ length: 8 }, (_, i) => `Persistent Sidebar CI long ${i + 1}`);
-/** Eight windows: six pages, outline and Mentions by turns, then two blocks at the bottom (as Matthew
- *  had them, 2026-12-05), each on a page of its own. Returns their keys, top first. */
-const longKeys = () => evalIn(async (titles) => {
+const LONG_PAGES = Array.from({ length: 13 }, (_, i) => `Persistent Sidebar CI long ${i + 1}`);
+/** Windows on pages of their own: the first `pages` are pages, outline and Mentions by turns, the rest
+ *  blocks (Matthew's two missing windows were blocks at the bottom, 2026-12-05). Keys, top first. */
+const longKeys = (n = 8, pages = 6) => evalIn(async ([titles, pages]) => {
   const api = window.roamAlphaAPI;
   const uidOf = (t) => api.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', t);
   const firstChild = (u) => api.data.q('[:find ?c . :in $ ?u :where [?p :block/uid ?u] [?p :block/children ?b] [?b :block/order 0] [?b :block/uid ?c]]', u);
   for (const t of titles) if (!uidOf(t)) await api.data.page.create({ page: { title: t } });
   await new Promise((r) => setTimeout(r, 500));
-  for (const t of titles.slice(6)) if (!firstChild(uidOf(t))) await api.data.block.create({ location: { 'parent-uid': uidOf(t), order: 0 }, block: { string: `A block on ${t}` } });
+  for (const t of titles.slice(pages)) if (!firstChild(uidOf(t))) await api.data.block.create({ location: { 'parent-uid': uidOf(t), order: 0 }, block: { string: `A block on ${t}` } });
   await new Promise((r) => setTimeout(r, 500));
-  return titles.map((t, i) => i >= 6 ? `block:${firstChild(uidOf(t))}` : `${i % 2 ? 'mentions' : 'outline'}:${uidOf(t)}`);
-}, LONG_PAGES);
+  return titles.map((t, i) => i >= pages ? `block:${firstChild(uidOf(t))}` : `${i % 2 ? 'mentions' : 'outline'}:${uidOf(t)}`);
+}, [LONG_PAGES.slice(0, n), pages]);
 /** The sidebar in short: window numbers (1 = top) and p for pinned, or the window's key if it is not one of ours. */
 const short = (s, keys) => `${s.open ? 'open' : 'closed'} [${s.windows.map((w) => `${keys.includes(w.key) ? keys.indexOf(w.key) + 1 : w.key}${w.pinned ? 'p' : ''}${w.collapsed ? 'c' : ''}`).join(' ')}]`;
 /** Opens the eight windows, top one first in the list, then pins them if `pin`, all but the bottom `unpinned`. */
@@ -339,12 +339,25 @@ const RECORDER = () => {
     } catch (e) { t.push([Math.round(performance.now()), `error ${e.message}`]); }
   };
   setInterval(tick, 20);
+  // Every save the extension makes, kept in localStorage so the next start can read the last ones.
+  const set = Storage.prototype.setItem;
+  Storage.prototype.setItem = function (k, v) {
+    if (String(k).startsWith('persistent-sidebar:')) {
+      try {
+        const s = JSON.parse(v), log = JSON.parse(localStorage.getItem('ps-ci-saves') ?? '[]');
+        log.push([new Date().toISOString().slice(11, 23), s.open ? 'open' : 'closed', s.windows.length]);
+        set.call(this, 'ps-ci-saves', JSON.stringify(log.slice(-12)));
+      } catch { /* not ours */ }
+    }
+    return set.call(this, k, v);
+  };
   const warn = console.warn;
   console.warn = (...a) => { if (String(a[0]).includes('persistent-sidebar')) t.push([Math.round(performance.now()), a.join(' ').slice(0, 300)]); return warn.apply(console, a); };
 };
 /** Quits Roam and starts it again, the page slowed `slow` times (as in a big graph on a busy computer),
  *  and returns what the sidebar went through while starting. */
 async function restartWatching(keys, { slow = 1, signal = 'SIGTERM' } = {}) {
+  await evalIn(() => localStorage.removeItem('ps-ci-saves')).catch(() => {});
   await quitRoam(signal);
   await launchRoam();
   await signIn(EMAIL, PASSWORD);
@@ -358,6 +371,7 @@ async function restartWatching(keys, { slow = 1, signal = 'SIGTERM' } = {}) {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await cdp.detach().catch(() => {});
   const timeline = await evalIn(() => window.__psTimeline ?? []);
+  log('saves before the quit (time, open, windows):', await evalIn(() => localStorage.getItem('ps-ci-saves')));
   const seen = timeline.map(([ms, d]) => {
     let s = d;
     try { const [open, ws] = JSON.parse(d); s = short({ open, windows: ws.map(([key, pinned]) => ({ key, pinned })) }, keys); } catch { /* text */ }
@@ -366,18 +380,18 @@ async function restartWatching(keys, { slow = 1, signal = 'SIGTERM' } = {}) {
   log('sidebar while starting:', seen.join(' | '));
   return seen;
 }
-async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, before } = {}) {
+async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, before, signal } = {}) {
   await before?.();
   const want = await fillLong(keys, pin, unpinned);
   log(name, 'before quit', short(want, keys));
   const all = want.windows.length === keys.length && keys.every((k, i) => want.windows[i]?.key === k);
-  if (!all) { check(`${name}: the eight windows open`, false, short(want, keys)); return; }
+  if (!all) { check(`${name}: the windows open`, false, short(want, keys)); return; }
   await waitFor('the save', async () => same(await savedNow(), want), 10000).catch(() => {});
-  const seen = await restartWatching(keys, { slow });
+  const seen = await restartWatching(keys, { slow, signal });
   const after = await sidebarNow();
   const saved = await savedNow();
   const ok = same(after, want) && saved && same(saved, want);
-  check(`${name}: after a restart all eight windows are back, the last one too, in order, and the save still holds them`, ok,
+  check(`${name}: after a restart every window is back, the last one too, in order, and the save still holds them`, ok,
     `now ${short(after, keys)}, saved ${saved ? short(saved, keys) : 'nothing'}${ok ? '' : `; while starting: ${seen.join(' | ')}`}`);
   await shot(`long-${name.replace(/\W+/g, '-').toLowerCase()}`);
 }
@@ -409,6 +423,10 @@ async function earlyAdds(keys) {
 }
 async function longSidebar() {
   const keys = await longKeys();
+  // Matthew's case (2026-12-04): thirteen windows, mostly blocks, none pinned, Roam quit by hand.
+  const thirteen = await longKeys(13, 3);
+  await longCase('Thirteen windows, mostly blocks, none pinned, quit with Ctrl+Q', thirteen, { signal: 'keys', slow: 6 });
+  await longCase('Thirteen windows, mostly blocks, none pinned, quit with Ctrl+Q, not slowed', thirteen, { signal: 'keys' });
   await earlyAdds(keys);
   // Slowed 6 times, Roam takes about 7 s to start and brings its pinned windows back about when the
   // extension restores, so the two run into each other as they would in a big graph.
