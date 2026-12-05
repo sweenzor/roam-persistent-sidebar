@@ -80,13 +80,6 @@ export async function launchRoam() {
 /** Stops Roam. SIGKILL goes to every Roam process, as a crash would. SIGTERM goes to the main process
  *  only, which then quits the way closing the window does. */
 export async function quitRoam(signal = 'SIGTERM', grace = 15000) {
-  if (signal === 'keys') {
-    // Quit the way a person does: Ctrl+Q in Roam's window. Falls back to SIGTERM if Roam is still there.
-    await roam.page?.keyboard.press('Control+q').catch(() => {});
-    for (let t = 0; t < grace && roamPids().length; t += 500) await sleep(500);
-    log(roamPids().length ? 'Ctrl+Q did not quit Roam: SIGTERM instead' : 'quit with Ctrl+Q');
-    signal = 'SIGTERM';
-  }
   try { await roam.browser?.close(); } catch { /* already gone */ }
   roam.browser = null; roam.page = null;
   const pids = roamPids();

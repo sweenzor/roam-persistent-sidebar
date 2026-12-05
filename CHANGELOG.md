@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- For 30 seconds after it restores the sidebar, until you click or type, a saved window that goes
+  missing is put back instead of being saved as closed (at most three times). Two block windows at
+  the bottom of a long sidebar were lost this way after a restart.
+
 - A window that Roam takes back right after the restore added it (no error, but not in the sidebar)
   now counts as not restored: the save keeps it and the restore tries again, where before the save
   could lose it.

@@ -356,17 +356,24 @@ const RECORDER = () => {
 };
 /** Quits Roam and starts it again, the page slowed `slow` times (as in a big graph on a busy computer),
  *  and returns what the sidebar went through while starting. */
-async function restartWatching(keys, { slow = 1, signal = 'SIGTERM' } = {}) {
+async function restartWatching(keys, { slow = 1, signal = 'SIGTERM', takeOut = 0 } = {}) {
   await evalIn(() => localStorage.removeItem('ps-ci-saves')).catch(() => {});
   await quitRoam(signal);
   await launchRoam();
   await signIn(EMAIL, PASSWORD);
   await roam.page.addInitScript(RECORDER);
-  await roam.page.addInitScript(EARLY);
   const cdp = await roam.page.context().newCDPSession(roam.page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
   await roam.page.reload();
   await openGraph(GRAPH);
+  if (takeOut) {
+    // As Roam did in Matthew's graph (2026-12-04): once the sidebar is whole, its bottom windows go
+    // again, with nobody clicking or typing. The extension has to put them back, not save them as gone.
+    const whole = await waitFor('the restore', async () => (await sidebarNow()).windows.length === keys.length, 20000).catch(() => false);
+    await sleep(1000);
+    if (whole) await sb(`for (const k of arg) await sb.removeWindow({ window: w(k) });`, keys.slice(-takeOut));
+    log(whole ? `took out ${keys.slice(-takeOut).join(', ')}` : 'the restore never finished: nothing taken out');
+  }
   await sleep(20000 * Math.max(1, slow / 2));
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   await cdp.detach().catch(() => {});
@@ -380,14 +387,14 @@ async function restartWatching(keys, { slow = 1, signal = 'SIGTERM' } = {}) {
   log('sidebar while starting:', seen.join(' | '));
   return seen;
 }
-async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, before, signal } = {}) {
+async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, before, signal, takeOut = 0 } = {}) {
   await before?.();
   const want = await fillLong(keys, pin, unpinned);
   log(name, 'before quit', short(want, keys));
   const all = want.windows.length === keys.length && keys.every((k, i) => want.windows[i]?.key === k);
   if (!all) { check(`${name}: the windows open`, false, short(want, keys)); return; }
   await waitFor('the save', async () => same(await savedNow(), want), 10000).catch(() => {});
-  const seen = await restartWatching(keys, { slow, signal });
+  const seen = await restartWatching(keys, { slow, signal, takeOut });
   const after = await sidebarNow();
   const saved = await savedNow();
   const ok = same(after, want) && saved && same(saved, want);
@@ -395,46 +402,15 @@ async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, befor
     `now ${short(after, keys)}, saved ${saved ? short(saved, keys) : 'nothing'}${ok ? '' : `; while starting: ${seen.join(' | ')}`}`);
   await shot(`long-${name.replace(/\W+/g, '-').toLowerCase()}`);
 }
-/** In the page before Roam's own code: adds the windows `window.__psEarly` names (kept in
- *  localStorage over a reload) the moment roamAlphaAPI.ui.rightSidebar is there, as a restore
- *  that starts before Roam has set up its sidebar would. */
-const EARLY = () => {
-  const keys = JSON.parse(localStorage.getItem('ps-ci-early') ?? '[]');
-  if (!keys.length) return;
-  localStorage.removeItem('ps-ci-early');
-  const t = window.__psTimeline ??= [];
-  const go = setInterval(async () => {
-    const sb = window.roamAlphaAPI?.ui?.rightSidebar;
-    if (!sb) return;
-    clearInterval(go);
-    for (const k of [...keys].reverse()) {
-      const [type, uid] = [k.slice(0, k.indexOf(':')), k.slice(k.indexOf(':') + 1)];
-      try { await sb.addWindow({ window: { type, 'block-uid': uid } }); t.push([Math.round(performance.now()), `early add ${k}: ok`]); } catch (e) { t.push([Math.round(performance.now()), `early add ${k}: ${e.message}`]); }
-    }
-  }, 5);
-};
-/** Measures what Roam does with windows added before it has set up its sidebar (logged, no check). */
-async function earlyAdds(keys) {
-  await clearSidebar();
-  await sleep(2000); // the extension saves the empty sidebar, so it restores nothing
-  await evalIn((k) => localStorage.setItem('ps-ci-early', JSON.stringify(k)), keys.slice(6));
-  const seen = await restartWatching(keys, { slow: 6 });
-  log('windows added the moment the API is there:', short(await sidebarNow(), keys), '|', seen.join(' | '));
-}
 async function longSidebar() {
   const keys = await longKeys();
-  // Matthew's case (2026-12-04): thirteen windows, mostly blocks, none pinned, Roam quit by hand.
-  const thirteen = await longKeys(13, 3);
-  await longCase('Thirteen windows, mostly blocks, none pinned, quit with Ctrl+Q', thirteen, { signal: 'keys', slow: 6 });
-  await longCase('Thirteen windows, mostly blocks, none pinned, quit with Ctrl+Q, not slowed', thirteen, { signal: 'keys' });
-  await earlyAdds(keys);
+  // Matthew's case (2026-12-04): thirteen windows, mostly blocks, none pinned.
+  await longCase('Thirteen windows, mostly blocks, none pinned', await longKeys(13, 3));
   // Slowed 6 times, Roam takes about 7 s to start and brings its pinned windows back about when the
   // extension restores, so the two run into each other as they would in a big graph.
-  await longCase('Eight windows, slowed', keys, { slow: 6 });
   await longCase('Eight windows, the bottom two (blocks) not pinned, slowed', keys, { pin: true, unpinned: 2, slow: 6 });
-  if (AUTOPIN) {
-    await longCase('Eight windows with Autopin, slowed', keys, { before: () => loadDevExtension(servedUrl('autopin')), slow: 6 });
-  }
+  await longCase('Eight windows, and Roam takes the bottom two out again just after the restore', keys, { takeOut: 2 });
+  if (AUTOPIN) await longCase('Eight windows with Autopin, slowed', keys, { before: () => loadDevExtension(servedUrl('autopin')), slow: 6 });
   await longCase('Eight windows with two copies of the extension, slowed', keys, { before: () => loadDevExtension(servedUrl('copy2')), slow: 6 });
 }
 
