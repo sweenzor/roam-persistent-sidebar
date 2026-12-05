@@ -299,15 +299,18 @@ async function main() {
 
 // ---------- 7. a long sidebar ----------
 const LONG_PAGES = Array.from({ length: 8 }, (_, i) => `Persistent Sidebar CI long ${i + 1}`);
-/** Eight windows, outline and mentions by turns, on pages of their own. Returns the uids, top first. */
-const longUids = () => evalIn(async (titles) => {
+/** Eight windows: six pages, outline and Mentions by turns, then two blocks at the bottom (as Matthew
+ *  had them, 2026-12-05), each on a page of its own. Returns their keys, top first. */
+const longKeys = () => evalIn(async (titles) => {
   const api = window.roamAlphaAPI;
   const uidOf = (t) => api.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', t);
+  const firstChild = (u) => api.data.q('[:find ?c . :in $ ?u :where [?p :block/uid ?u] [?p :block/children ?b] [?b :block/order 0] [?b :block/uid ?c]]', u);
   for (const t of titles) if (!uidOf(t)) await api.data.page.create({ page: { title: t } });
   await new Promise((r) => setTimeout(r, 500));
-  return titles.map(uidOf);
+  for (const t of titles.slice(6)) if (!firstChild(uidOf(t))) await api.data.block.create({ location: { 'parent-uid': uidOf(t), order: 0 }, block: { string: `A block on ${t}` } });
+  await new Promise((r) => setTimeout(r, 500));
+  return titles.map((t, i) => i >= 6 ? `block:${firstChild(uidOf(t))}` : `${i % 2 ? 'mentions' : 'outline'}:${uidOf(t)}`);
 }, LONG_PAGES);
-const longKeys = (uids) => uids.map((u, i) => `${i % 2 ? 'mentions' : 'outline'}:${u}`);
 /** The sidebar in short: window numbers (1 = top) and p for pinned, or the window's key if it is not one of ours. */
 const short = (s, keys) => `${s.open ? 'open' : 'closed'} [${s.windows.map((w) => `${keys.includes(w.key) ? keys.indexOf(w.key) + 1 : w.key}${w.pinned ? 'p' : ''}${w.collapsed ? 'c' : ''}`).join(' ')}]`;
 /** Opens the eight windows, top one first in the list, then pins them if `pin`, all but the bottom `unpinned`. */
@@ -316,7 +319,9 @@ async function fillLong(keys, pin, unpinned = 0) {
   await sleep(1500);
   await sb(`for (const k of [...arg.keys].reverse()) { await sb.addWindow({ window: w(k) }); await new Promise((r) => setTimeout(r, 150)); }
     await new Promise((r) => setTimeout(r, 1500));
-    if (arg.pin) for (const k of arg.keys.slice(0, arg.keys.length - arg.unpinned)) await sb.pinWindow({ window: w(k) });`, { keys, pin, unpinned });
+    if (arg.pin) for (const k of arg.keys.slice(0, arg.keys.length - arg.unpinned)) await sb.pinWindow({ window: w(k) });
+    await new Promise((r) => setTimeout(r, 1000));
+    for (const k of arg.keys.slice(arg.keys.length - arg.unpinned)) if (sb.getWindows().find((x) => x['block-uid'] === k.split(':')[1] && x['pinned?'])) await sb.unpinWindow({ window: w(k) });`, { keys, pin, unpinned });
   await sleep(2500);
   return sidebarNow();
 }
@@ -376,12 +381,16 @@ async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, befor
   await shot(`long-${name.replace(/\W+/g, '-').toLowerCase()}`);
 }
 async function longSidebar() {
-  const keys = longKeys(await longUids());
+  const keys = await longKeys();
   // Slowed 6 times, Roam takes about 7 s to start and brings its pinned windows back about when the
   // extension restores, so the two run into each other as they would in a big graph.
   await longCase('Eight windows, slowed', keys, { slow: 6 });
-  await longCase('Eight windows, the bottom two not pinned, slowed', keys, { pin: true, unpinned: 2, slow: 6 });
-  if (AUTOPIN) await longCase('Eight windows with Autopin, slowed', keys, { before: () => loadDevExtension(servedUrl('autopin')), slow: 6 });
+  await longCase('Eight windows, the bottom two (blocks) not pinned, slowed', keys, { pin: true, unpinned: 2, slow: 6 });
+  if (AUTOPIN) {
+    await longCase('Eight windows with Autopin, slowed', keys, { before: () => loadDevExtension(servedUrl('autopin')), slow: 6 });
+    await longCase('Eight windows with Autopin, the bottom two (blocks) unpinned, slowed', keys, { unpinned: 2, slow: 6 });
+    await longCase('Eight windows with Autopin, the bottom two (blocks) unpinned', keys, { unpinned: 2 });
+  }
   await longCase('Eight windows with two copies of the extension, slowed', keys, { before: () => loadDevExtension(servedUrl('copy2')), slow: 6 });
 }
 
