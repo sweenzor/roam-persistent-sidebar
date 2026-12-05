@@ -46,6 +46,10 @@ async function restore(api, saved, { exists, cancelled = () => false, addPinnedS
     await step("add", w, () => sb.addWindow({ window: apiWindow(w) }));
   }
   const present = new Set(keysNow());
+  for (const w of wanted) {
+    const k = windowKey(w);
+    if (!present.has(k) && !waiting.includes(k) && !failed.some((f) => f.window === k) && !cancelled()) failed.push({ step: "add", window: k, error: "not in the sidebar after it was added" });
+  }
   const inOrder = wanted.filter((w) => present.has(windowKey(w)));
   for (const [i, w] of inOrder.entries()) {
     if (keysNow()[i] !== windowKey(w)) await step("order", w, () => sb.setWindowOrder({ window: { ...apiWindow(w), order: i } }));

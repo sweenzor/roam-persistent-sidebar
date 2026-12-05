@@ -180,3 +180,17 @@ test('an empty save leaves the sidebar alone', async () => {
   await restore(f.api, { open: true, windows: [] }, { exists: f.exists, addPinnedSearches: true });
   assert.deepEqual(readWindows(f.sb).map(windowKey), ['outline:p3']);
 });
+
+test('a window Roam drops right after it was added is a failure, so the save is kept and it is tried again', async () => {
+  const f = fakeApi();
+  const add = f.sb.addWindow;
+  let drop = true;
+  // Roam takes the call without an error but the window is not there.
+  f.sb.addWindow = async (a) => { if (drop && a.window['block-uid'] === 'p2') return; return add(a); };
+  const r = await restore(f.api, saved, { exists: f.exists, addPinnedSearches: true });
+  assert.equal(r.ok, false);
+  assert.deepEqual(r.failed.map((x) => [x.step, x.window]), [['add', 'mentions:p2']]);
+  drop = false;
+  assert.equal((await restore(f.api, saved, { exists: f.exists, addPinnedSearches: true })).ok, true);
+  assert.deepEqual(readWindows(f.sb), saved.windows);
+});

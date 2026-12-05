@@ -377,16 +377,12 @@ async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, befor
 }
 async function longSidebar() {
   const keys = longKeys(await longUids());
-  await longCase('Eight windows', keys);
-  await longCase('Eight pinned windows', keys, { pin: true });
-  await longCase('Eight windows, the bottom two not pinned, page slowed 6 times', keys, { pin: true, unpinned: 2, slow: 6 });
-  await longCase('Eight pinned windows, page slowed 6 times', keys, { pin: true, slow: 6 });
-  if (AUTOPIN) {
-    await longCase('Eight windows with Autopin', keys, { before: () => loadDevExtension(servedUrl('autopin')) });
-    await longCase('Eight windows with Autopin, page slowed 6 times', keys, { slow: 6 });
-  }
-  await longCase('Eight windows with two copies of the extension', keys, { before: () => loadDevExtension(servedUrl('copy2')) });
-  await longCase('Eight windows with two copies of the extension, page slowed 6 times', keys, { slow: 6 });
+  // Slowed 6 times, Roam takes about 7 s to start and brings its pinned windows back about when the
+  // extension restores, so the two run into each other as they would in a big graph.
+  await longCase('Eight windows, slowed', keys, { slow: 6 });
+  await longCase('Eight windows, the bottom two not pinned, slowed', keys, { pin: true, unpinned: 2, slow: 6 });
+  if (AUTOPIN) await longCase('Eight windows with Autopin, slowed', keys, { before: () => loadDevExtension(servedUrl('autopin')), slow: 6 });
+  await longCase('Eight windows with two copies of the extension, slowed', keys, { before: () => loadDevExtension(servedUrl('copy2')), slow: 6 });
 }
 
 const LOG_PAGE = 'Sidebar Log', CUSTOM_LOG_PAGE = 'Persistent Sidebar CI log', UNLOAD_LOG_PAGE = 'Persistent Sidebar CI unload log';
