@@ -366,7 +366,8 @@ async function restartWatching(keys, { slow = 1, signal = 'SIGTERM', takeOut = 0
   const cdp = await roam.page.context().newCDPSession(roam.page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
   await roam.page.reload();
-  await openGraph(GRAPH);
+  // No Escape when taking windows out: a key pressed by a person ends the extension's put-back time.
+  await openGraph(GRAPH, { dismiss: !takeOut });
   if (takeOut) {
     // As Roam did in Matthew's graph (2026-12-04): once the sidebar is whole, its bottom windows go
     // again, with nobody clicking or typing. The extension has to put them back, not save them as gone.
