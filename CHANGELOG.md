@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- A window that Roam takes back right after the restore added it (no error, but not in the sidebar)
+  now counts as not restored: the save keeps it and the restore tries again, where before the save
+  could lose it.
+
 - Sidebar log: pinning and unpinning a window is logged too, as `Pinned [[Page]]` and `Unpinned [[Page]]`.
 
 ## 0.1.0
