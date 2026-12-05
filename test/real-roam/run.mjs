@@ -310,53 +310,83 @@ const longUids = () => evalIn(async (titles) => {
 const longKeys = (uids) => uids.map((u, i) => `${i % 2 ? 'mentions' : 'outline'}:${u}`);
 /** The sidebar in short: window numbers (1 = top) and p for pinned, or the window's key if it is not one of ours. */
 const short = (s, keys) => `${s.open ? 'open' : 'closed'} [${s.windows.map((w) => `${keys.includes(w.key) ? keys.indexOf(w.key) + 1 : w.key}${w.pinned ? 'p' : ''}${w.collapsed ? 'c' : ''}`).join(' ')}]`;
-/** Opens the eight windows, top one first in the list, then pins them if `pin`. */
-async function fillLong(keys, pin) {
+/** Opens the eight windows, top one first in the list, then pins them if `pin`, all but the bottom `unpinned`. */
+async function fillLong(keys, pin, unpinned = 0) {
   await clearSidebar();
   await sleep(1500);
   await sb(`for (const k of [...arg.keys].reverse()) { await sb.addWindow({ window: w(k) }); await new Promise((r) => setTimeout(r, 150)); }
     await new Promise((r) => setTimeout(r, 1500));
-    if (arg.pin) for (const k of arg.keys) await sb.pinWindow({ window: w(k) });`, { keys, pin });
+    if (arg.pin) for (const k of arg.keys.slice(0, arg.keys.length - arg.unpinned)) await sb.pinWindow({ window: w(k) });`, { keys, pin, unpinned });
   await sleep(2500);
   return sidebarNow();
 }
-/** Quits Roam, starts it again and watches the sidebar for 15 s, noting every change. */
-async function restartWatching(keys, signal = 'SIGTERM') {
-  await quitRoam(signal);
-  await start();
-  const t0 = Date.now(), seen = [];
+/** Records the sidebar from the first moment of the page: every change, with the time since the page
+ *  started, and the extension's own warnings. Runs in the page before Roam's own code. */
+const RECORDER = () => {
+  const t = window.__psTimeline = [];
   let prev = '';
-  while (Date.now() - t0 < 15000) {
-    const s = await sidebarNow().catch(() => null);
-    const d = s ? short(s, keys) : 'not ready';
-    if (d !== prev) { seen.push(`${((Date.now() - t0) / 1000).toFixed(1)} s ${d}`); prev = d; }
-    await sleep(100);
-  }
-  log('sidebar after start:', seen.join(' | '));
+  const tick = () => {
+    try {
+      const sb = window.roamAlphaAPI?.ui?.rightSidebar;
+      const d = sb ? JSON.stringify([!!document.querySelector('#roam-right-sidebar-content'), [...sb.getWindows()].sort((a, b) => a.order - b.order)
+        .map((w) => [`${w.type}:${w['search-query-str'] ?? w['block-uid'] ?? w['page-uid'] ?? w['mentions-uid']}`, !!w['pinned?']])]) : 'no api';
+      if (d !== prev) { t.push([Math.round(performance.now()), d]); prev = d; }
+    } catch (e) { t.push([Math.round(performance.now()), `error ${e.message}`]); }
+  };
+  setInterval(tick, 20);
+  const warn = console.warn;
+  console.warn = (...a) => { if (String(a[0]).includes('persistent-sidebar')) t.push([Math.round(performance.now()), a.join(' ').slice(0, 300)]); return warn.apply(console, a); };
+};
+/** Quits Roam and starts it again, the page slowed `slow` times (as in a big graph on a busy computer),
+ *  and returns what the sidebar went through while starting. */
+async function restartWatching(keys, { slow = 1, signal = 'SIGTERM' } = {}) {
+  await quitRoam(signal);
+  await launchRoam();
+  await signIn(EMAIL, PASSWORD);
+  await roam.page.addInitScript(RECORDER);
+  const cdp = await roam.page.context().newCDPSession(roam.page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow });
+  await roam.page.reload();
+  await openGraph(GRAPH);
+  await sleep(20000 * Math.max(1, slow / 2));
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
+  await cdp.detach().catch(() => {});
+  const timeline = await evalIn(() => window.__psTimeline ?? []);
+  const seen = timeline.map(([ms, d]) => {
+    let s = d;
+    try { const [open, ws] = JSON.parse(d); s = short({ open, windows: ws.map(([key, pinned]) => ({ key, pinned })) }, keys); } catch { /* text */ }
+    return `${(ms / 1000).toFixed(1)} s ${s}`;
+  });
+  log('sidebar while starting:', seen.join(' | '));
   return seen;
 }
-async function longCase(name, keys, { pin = false, before } = {}) {
+async function longCase(name, keys, { pin = false, unpinned = 0, slow = 1, before } = {}) {
   await before?.();
-  const want = await fillLong(keys, pin);
+  const want = await fillLong(keys, pin, unpinned);
   log(name, 'before quit', short(want, keys));
   const all = want.windows.length === keys.length && keys.every((k, i) => want.windows[i]?.key === k);
   if (!all) { check(`${name}: the eight windows open`, false, short(want, keys)); return; }
   await waitFor('the save', async () => same(await savedNow(), want), 10000).catch(() => {});
-  const seen = await restartWatching(keys);
+  const seen = await restartWatching(keys, { slow });
   const after = await sidebarNow();
   const saved = await savedNow();
-  check(`${name}: after a restart all eight windows are back, the last one too, in order`, same(after, want), `${short(after, keys)}; while starting: ${seen.slice(-4).join(' | ')}`);
-  check(`${name}: and the save still holds all eight`, saved && same(saved, want), saved ? short(saved, keys) : 'no save');
+  const ok = same(after, want) && saved && same(saved, want);
+  check(`${name}: after a restart all eight windows are back, the last one too, in order, and the save still holds them`, ok,
+    `now ${short(after, keys)}, saved ${saved ? short(saved, keys) : 'nothing'}${ok ? '' : `; while starting: ${seen.join(' | ')}`}`);
   await shot(`long-${name.replace(/\W+/g, '-').toLowerCase()}`);
 }
 async function longSidebar() {
   const keys = longKeys(await longUids());
   await longCase('Eight windows', keys);
   await longCase('Eight pinned windows', keys, { pin: true });
+  await longCase('Eight windows, the bottom two not pinned, page slowed 6 times', keys, { pin: true, unpinned: 2, slow: 6 });
+  await longCase('Eight pinned windows, page slowed 6 times', keys, { pin: true, slow: 6 });
   if (AUTOPIN) {
     await longCase('Eight windows with Autopin', keys, { before: () => loadDevExtension(servedUrl('autopin')) });
+    await longCase('Eight windows with Autopin, page slowed 6 times', keys, { slow: 6 });
   }
   await longCase('Eight windows with two copies of the extension', keys, { before: () => loadDevExtension(servedUrl('copy2')) });
+  await longCase('Eight windows with two copies of the extension, page slowed 6 times', keys, { slow: 6 });
 }
 
 const LOG_PAGE = 'Sidebar Log', CUSTOM_LOG_PAGE = 'Persistent Sidebar CI log', UNLOAD_LOG_PAGE = 'Persistent Sidebar CI unload log';
