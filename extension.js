@@ -217,6 +217,8 @@ var RESTORE_TRIES = 3;
 var RESTORE_RETRY_DELAY = 1e3;
 var PINNED_WAIT = 8e3;
 var PINNED_POLL = 250;
+var SETTLE = 3e4;
+var PUT_BACK_TRIES = 3;
 var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 var sidebarOpen = () => !!document.querySelector("#roam-right-sidebar-content");
 var stop = null;
@@ -225,6 +227,37 @@ async function start(extensionAPI) {
   const graph = api.graph ?? {};
   const store = createStore(`${graph.type ?? "hosted"}:${graph.name ?? location.hash.split("/")[2] ?? ""}`);
   let stopped = false, timer = null, last = null, observer = null;
+  let saved = null, settleUntil = 0, touched = false, putBacks = 0, puttingBack = false;
+  const touch = (e) => {
+    if (e.isTrusted) touched = true;
+  };
+  window.addEventListener("pointerdown", touch, true);
+  window.addEventListener("keydown", touch, true);
+  const has = (uid) => {
+    try {
+      return !!api.data.pull("[:block/uid]", [":block/uid", uid]);
+    } catch {
+      return false;
+    }
+  };
+  const lost = (now) => {
+    const keys = new Set(now.windows.map(windowKey));
+    return (saved?.windows ?? []).filter((w) => !keys.has(windowKey(w)) && (w.type === "search-query" ? !!w.query : !!w.uid && has(w.uid)));
+  };
+  const putBack = async () => {
+    puttingBack = true;
+    putBacks++;
+    let result = { ok: false, failed: [] };
+    try {
+      result = await restore(api, saved, { cancelled: () => stopped, addPinnedSearches: true });
+    } catch (e) {
+      result.failed.push({ step: "restore", error: e?.message ?? String(e) });
+    }
+    puttingBack = false;
+    if (stopped) return;
+    if (!result.ok) console.warn(TAG, "could not put back the sidebar:", result.failed.map((f) => `${f.step}${f.window ? ` ${f.window}` : ""}: ${f.error}`).join("; "));
+    schedule();
+  };
   const log = createLog(api, () => extensionAPI?.settings?.get("log-page"));
   const logging = () => !!extensionAPI?.settings?.get("log");
   const titleOf = (uid) => api.data.pull("[:node/title]", [":block/uid", uid])?.[":node/title"] ?? null;
@@ -239,6 +272,14 @@ async function start(extensionAPI) {
       return;
     }
     if (sameState(now, last)) return;
+    if (puttingBack) {
+      schedule();
+      return;
+    }
+    if (!touched && Date.now() < settleUntil && putBacks < PUT_BACK_TRIES && lost(now).length) {
+      putBack();
+      return;
+    }
     if (!quiet && logging()) {
       try {
         log.add(changes(last.windows, now.windows, titleOf));
@@ -262,6 +303,8 @@ async function start(extensionAPI) {
     if (stopped) return;
     observer?.disconnect();
     window.removeEventListener("beforeunload", flush);
+    window.removeEventListener("pointerdown", touch, true);
+    window.removeEventListener("keydown", touch, true);
     if (timer) {
       clearTimeout(timer);
       check({ quiet: true });
@@ -272,7 +315,7 @@ async function start(extensionAPI) {
   };
   await sleep(500);
   if (stopped) return;
-  const saved = await store.load();
+  saved = await store.load();
   if (stopped) return;
   let restored = true;
   if (saved) {
@@ -295,7 +338,12 @@ async function start(extensionAPI) {
     await sleep(300);
   }
   if (stopped) return;
+  settleUntil = Date.now() + SETTLE;
   last = current();
+  if (restored && !touched && lost(last).length) {
+    restored = false;
+    putBack();
+  }
   if (restored) save(last);
   observer = new MutationObserver(schedule);
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
