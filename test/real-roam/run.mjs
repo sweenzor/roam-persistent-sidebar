@@ -17,7 +17,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
-  roam, log, sleep, evalIn, serve, stopServing, launchRoam, quitRoam, waitFor, shot, signIn, openGraph, loadDevExtension, EXT_URL,
+  roam, log, sleep, evalIn, serve, stopServing, launchRoam, quitRoam, waitFor, shot, signIn, openGraph, loadDevExtension, EXT_URL, servedUrl,
   sb, clearSidebar, deletePage, logSettings,
 } from './roam.mjs';
 import { checkPlan } from './plan.mjs';
@@ -27,6 +27,8 @@ delete process.env.ROAM_EMAIL; delete process.env.ROAM_PASSWORD;
 const PUBLIC = !EMAIL || !PASSWORD;
 const GRAPH = PUBLIC ? 'help' : process.env.ROAM_GRAPH || 'vault-spike-hosted';
 const DIST = path.resolve(process.env.DIST || path.join(import.meta.dirname, '../..'));
+// A build of sweenzor/roam-autopin (its extension.js), loaded beside this one in step 7 when set.
+const AUTOPIN = process.env.AUTOPIN_DIST ? path.resolve(process.env.AUTOPIN_DIST) : null;
 const OUT = path.resolve(process.env.OUT || 'real-roam-out');
 const KEY = `persistent-sidebar:hosted:${GRAPH}`;
 const TEST_PAGE = 'Persistent Sidebar CI test', OTHER_PAGE = 'Persistent Sidebar CI other';
@@ -97,7 +99,7 @@ const pageTime = () => evalIn(() => Date.now());
 const restored = (want) => waitFor('the sidebar to be restored', async () => same(await sidebarNow(), want), 15000).catch(() => false);
 
 async function main() {
-  serve(DIST);
+  serve(DIST, { copy2: DIST, ...(AUTOPIN ? { autopin: AUTOPIN } : {}) });
   log(`build ${DIST}, graph ${GRAPH}${PUBLIC ? ' (public, no sign-in)' : ''}`);
   await start();
   const t0 = await pageTime();
@@ -288,6 +290,73 @@ async function main() {
     check('With the switch off again, nothing more is logged', (await logLines()).length === mid && (await logLines(CUSTOM_LOG_PAGE)).length === 2, `${(await logLines()).length - mid} lines`);
     await clearSidebar();
   }
+
+  // 7. A long sidebar comes back down to its last window: as it is, with every window pinned (as
+  // Autopin leaves them), with Autopin loaded beside this extension, and with a second copy of this
+  // extension loaded (a Roam Depot copy next to a developer one). Signed in only: it loads extensions.
+  if (!PUBLIC) await longSidebar();
+}
+
+// ---------- 7. a long sidebar ----------
+const LONG_PAGES = Array.from({ length: 8 }, (_, i) => `Persistent Sidebar CI long ${i + 1}`);
+/** Eight windows, outline and mentions by turns, on pages of their own. Returns the uids, top first. */
+const longUids = () => evalIn(async (titles) => {
+  const api = window.roamAlphaAPI;
+  const uidOf = (t) => api.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', t);
+  for (const t of titles) if (!uidOf(t)) await api.data.page.create({ page: { title: t } });
+  await new Promise((r) => setTimeout(r, 500));
+  return titles.map(uidOf);
+}, LONG_PAGES);
+const longKeys = (uids) => uids.map((u, i) => `${i % 2 ? 'mentions' : 'outline'}:${u}`);
+/** The sidebar in short: window numbers (1 = top) and p for pinned, or the window's key if it is not one of ours. */
+const short = (s, keys) => `${s.open ? 'open' : 'closed'} [${s.windows.map((w) => `${keys.includes(w.key) ? keys.indexOf(w.key) + 1 : w.key}${w.pinned ? 'p' : ''}${w.collapsed ? 'c' : ''}`).join(' ')}]`;
+/** Opens the eight windows, top one first in the list, then pins them if `pin`. */
+async function fillLong(keys, pin) {
+  await clearSidebar();
+  await sleep(1500);
+  await sb(`for (const k of [...arg.keys].reverse()) { await sb.addWindow({ window: w(k) }); await new Promise((r) => setTimeout(r, 150)); }
+    await new Promise((r) => setTimeout(r, 1500));
+    if (arg.pin) for (const k of arg.keys) await sb.pinWindow({ window: w(k) });`, { keys, pin });
+  await sleep(2500);
+  return sidebarNow();
+}
+/** Quits Roam, starts it again and watches the sidebar for 15 s, noting every change. */
+async function restartWatching(keys, signal = 'SIGTERM') {
+  await quitRoam(signal);
+  await start();
+  const t0 = Date.now(), seen = [];
+  let prev = '';
+  while (Date.now() - t0 < 15000) {
+    const s = await sidebarNow().catch(() => null);
+    const d = s ? short(s, keys) : 'not ready';
+    if (d !== prev) { seen.push(`${((Date.now() - t0) / 1000).toFixed(1)} s ${d}`); prev = d; }
+    await sleep(100);
+  }
+  log('sidebar after start:', seen.join(' | '));
+  return seen;
+}
+async function longCase(name, keys, { pin = false, before } = {}) {
+  await before?.();
+  const want = await fillLong(keys, pin);
+  log(name, 'before quit', short(want, keys));
+  const all = want.windows.length === keys.length && keys.every((k, i) => want.windows[i]?.key === k);
+  if (!all) { check(`${name}: the eight windows open`, false, short(want, keys)); return; }
+  await waitFor('the save', async () => same(await savedNow(), want), 10000).catch(() => {});
+  const seen = await restartWatching(keys);
+  const after = await sidebarNow();
+  const saved = await savedNow();
+  check(`${name}: after a restart all eight windows are back, the last one too, in order`, same(after, want), `${short(after, keys)}; while starting: ${seen.slice(-4).join(' | ')}`);
+  check(`${name}: and the save still holds all eight`, saved && same(saved, want), saved ? short(saved, keys) : 'no save');
+  await shot(`long-${name.replace(/\W+/g, '-').toLowerCase()}`);
+}
+async function longSidebar() {
+  const keys = longKeys(await longUids());
+  await longCase('Eight windows', keys);
+  await longCase('Eight pinned windows', keys, { pin: true });
+  if (AUTOPIN) {
+    await longCase('Eight windows with Autopin', keys, { before: () => loadDevExtension(servedUrl('autopin')) });
+  }
+  await longCase('Eight windows with two copies of the extension', keys, { before: () => loadDevExtension(servedUrl('copy2')) });
 }
 
 const LOG_PAGE = 'Sidebar Log', CUSTOM_LOG_PAGE = 'Persistent Sidebar CI log', UNLOAD_LOG_PAGE = 'Persistent Sidebar CI unload log';

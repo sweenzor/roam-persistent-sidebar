@@ -66,6 +66,15 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
+      # Step 7 of run.mjs loads Autopin (sweenzor/roam-autopin, its committed build on main) beside this one.
+      - name: Fetch Autopin's build
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/autopin"
+          for f in extension.js README.md CHANGELOG.md; do
+            curl -fsSL -o "$RUNNER_TEMP/autopin/$f" "https://raw.githubusercontent.com/sweenzor/roam-autopin/main/$f"
+          done
+
       - name: Cache the Roam installer
         if: steps.creds.outputs.ok == 'true'
         uses: actions/cache@v4
@@ -90,6 +99,7 @@ jobs:
           ROAM_EMAIL: ${{ secrets.ROAM_EMAIL }}
           ROAM_PASSWORD: ${{ secrets.ROAM_PASSWORD }}
           ROAM_GRAPH: ${{ vars.ROAM_GRAPH || 'vault-spike-hosted' }}
+          AUTOPIN_DIST: ${{ runner.temp }}/autopin
         run: |
           Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
           export DISPLAY=:99

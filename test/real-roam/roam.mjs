@@ -18,6 +18,8 @@ export const APP_URL = 'https://roamresearch.com/?server-port=3333#/app';
 const ROAM_BIN = process.env.ROAM_BIN || 'roam-research';
 const CDP_PORT = 9222, SERVE_PORT = 8766;
 export const EXT_URL = `http://127.0.0.1:${SERVE_PORT}/ci/`;
+/** The URL serve() gives the folder served under `prefix`. */
+export const servedUrl = (prefix) => `http://127.0.0.1:${SERVE_PORT}/${prefix}/`;
 
 export const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -34,12 +36,15 @@ function roamPids() {
 
 // ---------- extension server (Roam Depot developer extension from URL) ----------
 let server = null;
-export function serve(dir) {
-  const root = path.resolve(dir);
+/** Serves `dir` at EXT_URL (/ci/), and each of `more` ({ prefix: dir }) at /<prefix>/. */
+export function serve(dir, more = {}) {
   server = http.createServer((q, s) => {
     const h = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Private-Network': 'true', 'Access-Control-Allow-Headers': '*', 'Cache-Control': 'no-store' };
     if (q.method === 'OPTIONS') { s.writeHead(204, h); return s.end(); }
-    const rel = decodeURIComponent(q.url.split('?')[0]).replace(/^\/ci\//, '');
+    const url = decodeURIComponent(q.url.split('?')[0]);
+    const prefix = Object.keys(more).find((p) => url.startsWith(`/${p}/`));
+    const root = path.resolve(prefix ? more[prefix] : dir);
+    const rel = url.replace(/^\/[^/]+\//, '');
     const f = path.join(root, rel);
     if (!f.startsWith(root) || !fs.existsSync(f) || !fs.statSync(f).isFile()) { s.writeHead(404, h); return s.end(); }
     h['Content-Type'] = f.endsWith('.js') ? 'text/javascript' : f.endsWith('.md') ? 'text/markdown' : 'text/plain';
@@ -162,13 +167,13 @@ async function clickHeaderIcon(label, name) {
   }
   await btn.click();
 }
-/** Loads the served build as a Roam Depot developer extension, unless one from EXT_URL is loaded. */
-export async function loadDevExtension() {
+/** Loads the served build (or the extension at `url`) as a Roam Depot developer extension, unless it is loaded already. */
+export async function loadDevExtension(url = EXT_URL) {
   const page = roam.page;
   await openSettings();
   await waitFor('Roam Depot in Settings', () => clickLeaf('Roam Depot'), 10000);
   await waitFor('the Roam Depot settings', () => evalIn(() => /Installed Extensions/.test(document.querySelector('.bp3-dialog')?.innerText ?? '')), 15000);
-  if (await evalIn((url) => (document.querySelector('.bp3-dialog')?.innerText ?? '').includes(url.replace(/\/$/, '')), EXT_URL)) {
+  if (await evalIn((url) => (document.querySelector('.bp3-dialog')?.innerText ?? '').includes(url.replace(/\/$/, '')), url)) {
     log('developer extension already loaded'); await dismissDialogs(); return;
   }
   if (!(await evalIn(() => /Developer Extensions/.test(document.querySelector('.bp3-dialog')?.innerText ?? '')))) {
@@ -179,7 +184,7 @@ export async function loadDevExtension() {
   await clickHeaderIcon('Developer Extensions', 'link');
   const input = page.locator('input[placeholder^="Something like"]');
   await input.waitFor({ timeout: 5000 });
-  await input.fill(EXT_URL);
+  await input.fill(url);
   await sleep(500); // an instant click after typing loads nothing: Roam's input state lags a moment
   await page.locator('.bp3-dialog button', { hasText: 'Load remote extension' }).click();
   await sleep(3000);
