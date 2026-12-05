@@ -228,8 +228,8 @@ async function start(extensionAPI) {
   const store = createStore(`${graph.type ?? "hosted"}:${graph.name ?? location.hash.split("/")[2] ?? ""}`);
   let stopped = false, timer = null, last = null, observer = null;
   let saved = null, settleUntil = 0, touched = false, putBacks = 0, puttingBack = false;
-  const touch = () => {
-    touched = true;
+  const touch = (e) => {
+    if (e.isTrusted) touched = true;
   };
   window.addEventListener("pointerdown", touch, true);
   window.addEventListener("keydown", touch, true);

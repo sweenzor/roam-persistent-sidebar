@@ -339,6 +339,7 @@ const RECORDER = () => {
     } catch (e) { t.push([Math.round(performance.now()), `error ${e.message}`]); }
   };
   setInterval(tick, 20);
+  for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, (e) => { if (e.isTrusted) t.push([Math.round(performance.now()), `${type} ${e.key ?? ''}`]); }, true);
   // Every save the extension makes, kept in localStorage so the next start can read the last ones.
   const set = Storage.prototype.setItem;
   Storage.prototype.setItem = function (k, v) {
