@@ -83,6 +83,33 @@ const TRACER = () => {
       if (d !== prev) { ev('state', JSON.parse(d)); prev = d; }
     } catch (e) { ev('error', e.message); }
   }, 15);
+  // Roam's database while it loads and after: whether the saved windows' blocks are in it (every 15 ms,
+  // when that changes) and how many blocks it holds (every 200 ms, when that changes).
+  let prevMissing = '[]', prevBlocks = -1;
+  const savedUids = () => {
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k.startsWith('persistent-sidebar:')) { try { return JSON.parse(localStorage.getItem(k)).windows.map((w) => w.uid).filter(Boolean); } catch { return []; } }
+    }
+    return [];
+  };
+  setInterval(() => {
+    try {
+      const pull = window.roamAlphaAPI?.data?.pull;
+      if (!pull) return;
+      const missing = savedUids().filter((u) => { try { return !pull('[:block/uid]', [':block/uid', u]); } catch { return true; } }).map((u) => `block:${u}`);
+      const d = JSON.stringify(missing);
+      if (d !== prevMissing) { ev('not in the database', missing); prevMissing = d; }
+    } catch (e) { ev('error', e.message); }
+  }, 15);
+  setInterval(() => {
+    try {
+      const q = window.roamAlphaAPI?.data?.q;
+      if (!q) return;
+      const n = q('[:find (count ?e) . :where [?e :block/uid]]') ?? 0;
+      if (n !== prevBlocks) { ev('blocks in the database', n); prevBlocks = n; }
+    } catch (e) { ev('error', e.message); }
+  }, 200);
   // Roam's own stored list of pinned windows (the user's settings in the graph, `right-sidebar-pinned`),
   // which Roam reads when it next starts: every 100 ms, when it changed.
   let prevPinned = null;
@@ -148,6 +175,7 @@ function traceLines(trace, t0) {
   return trace.map(([t, kind, d]) => {
     const at = `${((t - t0) / 1000).toFixed(2)}`;
     if (kind === 'state' || kind === 'save') return `${at} ${kind} ${Array.isArray(d) ? `${d[0]} [${d[1].map(num).join(' ')}]` : d}`;
+    if (kind === 'not in the database') return `${at} saved windows not in Roam's database: [${d.map(num).join(' ')}]`;
     if (kind === 'roam-pinned') return `${at} Roam's stored pinned list ${Array.isArray(d) ? `[${d.map(num).join(' ')}]` : d}`;
     if (kind === 'call' || kind === 'done' || kind === 'failed' || kind === 'threw') return `${at} ${kind} ${d[0]} ${num(d[1])}${d[2] ? ` (${d[2]})` : ''}`;
     return `${at} ${kind} ${typeof d === 'string' ? d : JSON.stringify(d)}`;
@@ -169,7 +197,8 @@ function oddities(trace, tEnd) {
     else if (kind === 'call' && d[0] === 'addWindow') {
       adds.set(d[1], (adds.get(d[1]) ?? 0) + 1);
       if (adds.get(d[1]) === 2) odd.push(`${num(d[1])} added again ${((t - tEnd) / 1000).toFixed(2)} s after the end`);
-    } else if (kind === 'state' && Array.isArray(d)) {
+    } else if (kind === 'not in the database' && d.length) odd.push(`${d.map(num).join(' ')} not in Roam's database ${((t - tEnd) / 1000).toFixed(2)} s after the end`);
+    else if (kind === 'state' && Array.isArray(d)) {
       const now = new Set(d[1].map((k) => k.split(' ')[0]));
       for (const k of prev ?? []) if (!now.has(k) && !removed.has(k)) odd.push(`${num(k)} went out of the sidebar by itself ${((t - tEnd) / 1000).toFixed(2)} s after the end`);
       prev = now;
@@ -188,6 +217,21 @@ async function start({ slow = 1, graph = GRAPH } = {}) {
   if (slow > 1) { cdp = await roam.page.context().newCDPSession(roam.page); await cdp.send('Emulation.setCPUThrottlingRate', { rate: slow }); }
   await openGraph(graph, { dismiss: false });
   return cdp;
+}
+/**
+ * Changes the graph from somewhere else while Roam is closed: a second Roam with a profile of its own
+ * (as on another computer; no extension in it) signs in, runs `fn(arg)` in the graph, and is quit once
+ * Roam has had time to send the changes.
+ */
+const OTHER = fs.mkdtempSync(path.join(os.tmpdir(), 'roam-other-'));
+async function elsewhere(fn, arg) {
+  await launchRoam({ profile: OTHER });
+  await signIn(EMAIL, PASSWORD);
+  await openGraph(GRAPH, { dismiss: false });
+  await sleep(1500);
+  await evalIn(fn, arg);
+  await sleep(10000);
+  log('  elsewhere: done,', await evalIn(() => document.querySelector('.rm-sync')?.className ?? 'no sync mark'), '| quit by', await quitLikeAPerson('menu'));
 }
 const unslow = async (cdp) => { if (cdp) { await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 }).catch(() => {}); await cdp.detach().catch(() => {}); } };
 /** Ends Roam: 'menu', 'keys', 'close' (as a person, through X), 'SIGTERM', 'SIGKILL', or 'reload' (the page only). */
@@ -221,10 +265,11 @@ const results = [];
 /**
  * One scenario. `setup` leaves the sidebar as it should be kept and returns the keys expected back
  * (default: what is in the sidebar when it returns); then Roam is ended with `how`, started again
- * (`during`, if given, runs while it starts and may end and start it again), and the sidebar and the
+ * (`between`, if given, runs while Roam is closed; `during` runs while it starts and may end and start
+ * it again), and the sidebar and the
  * save are compared with what was expected.
  */
-async function scenario(name, { setup, how = 'menu', slow = 1, during, expectPinned } = {}) {
+async function scenario(name, { setup, how = 'menu', slow = 1, between, during, expectPinned } = {}) {
   if (ONLY && !ONLY.test(name)) return;
   log(`=== ${name}`);
   const r = { name, how };
@@ -238,6 +283,7 @@ async function scenario(name, { setup, how = 'menu', slow = 1, during, expectPin
     r.savedBefore = short(await savedNow());
     r.how = await end(how);
     const tEnd = Date.now();
+    if (between) await between();
     let cdp = null;
     if (how !== 'reload') cdp = await start({ slow });
     if (during) cdp = (await during({ cdp, slow })) ?? cdp;
@@ -298,6 +344,34 @@ async function main() {
   const all = () => fill(K);
   const allPinned = () => fill(K, { pin: true });
   const pinnedThenStart = async () => { await allPinned(); await end('menu'); await start(); await settled(); };
+
+  // ----- R. The graph is not as Roam left it when it starts again: it was changed from somewhere else
+  // while Roam was closed (another computer, the phone, Roam's MCP server), or Roam was killed with
+  // changes it had not sent yet. Roam then starts from its copy on this computer and catches up, which a
+  // run on a fresh profile never does.
+  const elsewhereBlocks = (n) => () => elsewhere(async (n) => {
+    const api = window.roamAlphaAPI, title = 'Persistent Sidebar CI elsewhere';
+    const uidOf = () => api.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', title);
+    if (uidOf()) { await api.data.page.delete({ page: { uid: uidOf() } }); await new Promise((r) => setTimeout(r, 500)); }
+    await api.data.page.create({ page: { title } });
+    await new Promise((r) => setTimeout(r, 500));
+    for (let i = 0; i < n; i++) await api.data.block.create({ location: { 'parent-uid': uidOf(), order: 0 }, block: { string: `Written elsewhere ${i}` } });
+  }, n);
+  /** Elsewhere, the blocks in the sidebar themselves are edited. */
+  const elsewhereEdits = () => elsewhere(async (uids) => {
+    for (const uid of uids) await window.roamAlphaAPI.data.block.update({ block: { uid, string: `A block edited elsewhere at ${Date.now()}` } });
+  }, K.map((k) => k.split(':')[1]));
+  const localBlocks = (n) => api(`const t = 'Persistent Sidebar CI local'; const uidOf = () => window.roamAlphaAPI.data.q('[:find ?u . :in $ ?t :where [?p :node/title ?t] [?p :block/uid ?u]]', t);
+    if (!uidOf()) { await window.roamAlphaAPI.data.page.create({ page: { title: t } }); await new Promise((r) => setTimeout(r, 300)); }
+    for (let i = 0; i < arg; i++) window.roamAlphaAPI.data.block.create({ location: { 'parent-uid': uidOf(), order: 0 }, block: { string: 'Written just before the end ' + i } });`, n);
+  await scenario('R 20 blocks written elsewhere while Roam was closed', { setup: all, between: elsewhereBlocks(20) });
+  await scenario('R 400 blocks written elsewhere while Roam was closed', { setup: all, between: elsewhereBlocks(400) });
+  await scenario('R 400 blocks written elsewhere while Roam was closed, start slowed 6 times', { slow: 6, setup: all, between: elsewhereBlocks(400) });
+  await scenario('R the blocks in the sidebar edited elsewhere while Roam was closed', { setup: all, between: elsewhereEdits });
+  await scenario('R 200 blocks written here and Roam killed at once', { how: 'SIGKILL', setup: async () => { await all(); await localBlocks(200); return K; } });
+  await scenario('R 200 blocks written here, Roam killed at once, 200 written elsewhere', { how: 'SIGKILL', setup: async () => { await all(); await localBlocks(200); return K; }, between: elsewhereBlocks(200) });
+  await scenario('R 200 blocks written here, File > Quit at once, 200 written elsewhere', { setup: async () => { await all(); await localBlocks(200); return K; }, between: elsewhereBlocks(200) });
+  await scenario('R thirteen pinned through a start, unpinned bottom first, 400 blocks written elsewhere', { setup: async () => { await pinnedThenStart(); await unpinBottomUp(K); await sleep(1500); return K; }, between: elsewhereBlocks(400) });
 
   // ----- S. Roam's own stored list of pinned windows is behind the sidebar when Roam ends. Matthew
   // (2026-12-04) unpinned thirteen one by one over 28 s and the two lost at the next start were the

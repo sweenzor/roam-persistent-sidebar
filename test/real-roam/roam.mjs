@@ -59,12 +59,13 @@ export function serve(dir, more = {}) {
 export const stopServing = () => server?.close();
 
 // ---------- Roam ----------
-export async function launchRoam() {
+/** Starts Roam. `profile`: a folder for a profile of its own, as Roam on another computer would have. */
+export async function launchRoam({ profile } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ROAM_|GITHUB_TOKEN|ACTIONS_)/.test(k)));
   const out = fs.openSync(path.join(roam.logDir, 'roam.log'), 'a');
   // On a Mac the app stays running after its window is closed: then it is opened again, as from the Dock.
   if (MAC && roamPids().length) execFileSync('open', ['-a', ROAM_APP]);
-  else spawn(ROAM_BIN, [...(MAC ? [] : ['--no-sandbox']), `--remote-debugging-port=${CDP_PORT}`], { env, detached: true, stdio: ['ignore', out, out] }).unref();
+  else spawn(ROAM_BIN, [...(MAC ? [] : ['--no-sandbox']), `--remote-debugging-port=${CDP_PORT}`, ...(profile ? [`--user-data-dir=${profile}`] : [])], { env, detached: true, stdio: ['ignore', out, out] }).unref();
   for (let i = 0; i < 90; i++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
