@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Sidebar log: a saved window that is not back in the sidebar after Roam starts is logged with the
+  reason, as `Not restored [[Page]]: not found in the graph`. A window whose page or block was not
+  found is looked for again 20 seconds later, and a line says so if it is in the graph then.
+
 - Debug log, kept on this computer and never written to the graph: the last 200 things the extension
   did with the sidebar (each start, restore, save and quit) with the time and the windows. Read it in
   the developer console: `JSON.parse(localStorage['persistent-sidebar-debug:hosted:<graph>'])`.

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { changes, createLog, describeWindow, LOG_PAGE } from '../src/log.js';
+import { changes, createLog, describeWindow, missed, LOG_PAGE } from '../src/log.js';
 
 const titles = { p1: 'Alpha', p2: 'Beta' };
 const titleOf = (u) => titles[u] ?? null;
@@ -120,4 +120,23 @@ test('after stop nothing more is written: not a write under way, not lines waiti
   await waiting;
   await log.add(['five'], new Date(2026, 10, 21, 9, 7));
   assert.deepEqual(g.outline(), [['[[November 21th, 2026]]', ['09:05 one']]]);
+});
+
+test('a saved window that is not back after the restore is listed with the reason', () => {
+  const saved = [{ type: 'outline', uid: 'p1' }, { type: 'block', uid: 'b1' }, { type: 'block', uid: 'b2' }, { type: 'block', uid: 'b3' }, { type: 'search-query', query: 'to`do' }];
+  const after = [{ type: 'outline', uid: 'p1' }];
+  const result = { skipped: ['block:b1'], failed: [{ step: 'add', window: 'block:b2', error: 'not in the sidebar after it was added' }, { step: 'order', window: null, error: 'x' }] };
+  assert.deepEqual(missed(saved, after, result, titleOf), [
+    'Not restored ((b1)): not found in the graph',
+    'Not restored ((b2)): `not in the sidebar after it was added`',
+    'Not restored ((b3)): not in the sidebar',
+    "Not restored Search: `to'do`: not in the sidebar",
+  ]);
+});
+
+test('nothing is listed when every saved window is back, and a restore that threw gives its error', () => {
+  const saved = [{ type: 'outline', uid: 'p1' }, { type: 'block', uid: 'b1' }];
+  assert.deepEqual(missed(saved, [...saved, { type: 'block', uid: 'extra' }], { skipped: [], failed: [] }, titleOf), []);
+  assert.deepEqual(missed(saved, [], { ok: false, failed: [{ step: 'restore', error: 'boom' }] }, titleOf), ['Not restored [[Alpha]]: `boom`', 'Not restored ((b1)): `boom`']);
+  assert.deepEqual(missed(saved, [saved[0]], null, titleOf), ['Not restored ((b1)): not in the sidebar']);
 });

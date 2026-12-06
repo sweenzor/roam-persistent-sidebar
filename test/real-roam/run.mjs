@@ -252,6 +252,24 @@ async function main() {
     await sleep(1500);
     await shot('sidebar-log-page');
 
+    // A saved window whose block is not in the graph when Roam starts is logged, with the reason.
+    const m0 = (await logLines()).length;
+    await evalIn((key) => {
+      const s = JSON.parse(localStorage.getItem(key));
+      s.windows.push({ type: 'block', uid: 'psNoSuch1', collapsed: false, pinned: false });
+      s.t = Date.now();
+      localStorage.setItem(key, JSON.stringify(s));
+    }, KEY);
+    await sleep(500);
+    await roam.page.reload();
+    await openGraph(GRAPH);
+    const wantMissed = 'Not restored ((psNoSuch1)): not found in the graph';
+    const missedLines = await waitFor('the Not restored log entry', async () => {
+      const lines = (await logLines()).slice(m0).map((l) => l.replace(/^\d\d:\d\d /, ''));
+      return lines.includes(wantMissed) && lines;
+    }, 20000).catch(async () => (await logLines()).slice(m0).map((l) => l.replace(/^\d\d:\d\d /, '')));
+    check('A saved window whose block is not in the graph at the start is logged as Not restored, and nothing else is', JSON.stringify(missedLines) === JSON.stringify([wantMissed]), missedLines.join(' / ') || 'no entries');
+
     // Search text is not Roam markup in the log: no page, reference or TODO comes of it.
     const marked = () => evalIn(([page, pages]) => {
       const api = window.roamAlphaAPI;

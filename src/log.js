@@ -45,6 +45,25 @@ export function changes(before, after, titleOf) {
   ];
 }
 
+/**
+ * The saved windows that are not in the sidebar after the restore, as log lines with the reason: so a
+ * window that did not come back when Roam started leaves a record in the graph. `result` is what
+ * `restore()` returned last (null when it threw).
+ */
+export function missed(saved, after, result, titleOf) {
+  const is = new Set(after.map(windowKey));
+  const skipped = new Set(result?.skipped ?? []);
+  const errors = new Map((result?.failed ?? []).filter((f) => f.window).map((f) => [f.window, f.error]));
+  const whole = (result?.failed ?? []).find((f) => !f.window && f.step === 'restore')?.error;
+  return saved.filter((w) => !is.has(windowKey(w))).map((w) => {
+    const k = windowKey(w);
+    const why = skipped.has(k) ? 'not found in the graph'
+      : errors.has(k) ? plain(errors.get(k))
+        : whole ? plain(whole) : result?.cancelled ? 'the restore was stopped' : 'not in the sidebar';
+    return `Not restored ${describeWindow(w, titleOf)}: ${why}`;
+  });
+}
+
 const pad = (n) => String(n).padStart(2, '0');
 
 /** Appends lines to the log page, under today's block. Writes run one after another. `pageTitle`

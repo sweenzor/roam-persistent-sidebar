@@ -174,6 +174,17 @@ function changes(before, after, titleOf) {
     ...skip(closed).map((w) => `Closed ${describeWindow(w, titleOf)}`)
   ];
 }
+function missed(saved, after, result, titleOf) {
+  const is = new Set(after.map(windowKey));
+  const skipped = new Set(result?.skipped ?? []);
+  const errors = new Map((result?.failed ?? []).filter((f) => f.window).map((f) => [f.window, f.error]));
+  const whole = (result?.failed ?? []).find((f) => !f.window && f.step === "restore")?.error;
+  return saved.filter((w) => !is.has(windowKey(w))).map((w) => {
+    const k = windowKey(w);
+    const why = skipped.has(k) ? "not found in the graph" : errors.has(k) ? plain(errors.get(k)) : whole ? plain(whole) : result?.cancelled ? "the restore was stopped" : "not in the sidebar";
+    return `Not restored ${describeWindow(w, titleOf)}: ${why}`;
+  });
+}
 var pad = (n) => String(n).padStart(2, "0");
 function createLog(api, pageTitle = () => LOG_PAGE) {
   let queue = Promise.resolve(), stopped = false;
@@ -320,11 +331,10 @@ async function start(extensionAPI) {
   const saved = await store.load();
   if (stopped) return;
   debug("read save", saved ? { savedAt: saved.t ? localTime(new Date(saved.t)) : null, open: saved.open, windows: brief(saved.windows), now: seen() } : { save: null, now: seen() });
-  let restored = true;
+  let restored = true, result = null;
   if (saved) {
     const deadline = Date.now() + PINNED_WAIT;
     for (let failures = 0; !stopped; ) {
-      let result;
       try {
         result = await restore(api, saved, { cancelled: () => stopped, addPinnedSearches: Date.now() >= deadline });
       } catch (e) {
@@ -345,6 +355,22 @@ async function start(extensionAPI) {
   last = current();
   if (restored) save(last, "restored");
   else debug("save kept", { reason: "the restore did not finish", ...seen() });
+  if (saved && logging()) {
+    try {
+      log.add(missed(saved.windows ?? [], last.windows, result, titleOf));
+      const gone = (saved.windows ?? []).filter((w) => w.uid && !api.data.pull("[:block/uid]", [":block/uid", w.uid]));
+      if (gone.length) setTimeout(() => {
+        if (stopped || !logging()) return;
+        try {
+          log.add(gone.filter((w) => api.data.pull("[:block/uid]", [":block/uid", w.uid])).map((w) => `Found in the graph 20 s after the start: ${describeWindow(w, titleOf)}`));
+        } catch (e) {
+          console.warn(TAG, "could not log:", e?.message ?? e);
+        }
+      }, 2e4);
+    } catch (e) {
+      console.warn(TAG, "could not log:", e?.message ?? e);
+    }
+  }
   for (const ms of [5e3, 2e4]) setTimeout(() => {
     if (!stopped) debug(`${ms / 1e3} s after the restore`, seen());
   }, ms);
