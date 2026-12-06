@@ -154,6 +154,30 @@ function traceLines(trace, t0) {
   });
 }
 
+/**
+ * What went wrong on the way, even when every window was there in the end (a restore that tries again
+ * hides it): after Roam was ended at `tEnd`, a window that was in the sidebar and then was not, with no
+ * removeWindow call for it, and a window added more than once.
+ */
+function oddities(trace, tEnd) {
+  const odd = [], adds = new Map();
+  let prev = null, removed = new Set();
+  for (const [t, kind, d] of trace) {
+    if (t < tEnd) continue;
+    if (kind === 'tracer') { prev = null; removed = new Set(); adds.clear(); }
+    else if (kind === 'call' && d[0] === 'removeWindow') removed.add(d[1]);
+    else if (kind === 'call' && d[0] === 'addWindow') {
+      adds.set(d[1], (adds.get(d[1]) ?? 0) + 1);
+      if (adds.get(d[1]) === 2) odd.push(`${num(d[1])} added again ${((t - tEnd) / 1000).toFixed(2)} s after the end`);
+    } else if (kind === 'state' && Array.isArray(d)) {
+      const now = new Set(d[1].map((k) => k.split(' ')[0]));
+      for (const k of prev ?? []) if (!now.has(k) && !removed.has(k)) odd.push(`${num(k)} went out of the sidebar by itself ${((t - tEnd) / 1000).toFixed(2)} s after the end`);
+      prev = now;
+    }
+  }
+  return odd;
+}
+
 // ---------- Roam ----------
 let autopinLoaded = false, copy2Loaded = false;
 /** Starts Roam and opens the graph, once: no plan check, no reload, as a person starting Roam. */
@@ -230,11 +254,12 @@ async function scenario(name, { setup, how = 'menu', slow = 1, during, expectPin
     if (expectPinned != null) r.pins = after.windows.every((w) => w.pinned === expectPinned);
     r.ok = !r.lost.length && !r.lostFromSave.length;
     const trace = await traceRead(), debug = await debugRead();
+    r.odd = oddities(trace, tEnd);
     r.trace = traceLines(trace, t0);
     r.debug = debug.filter((e) => e.at).slice(-40).map((e) => `${e.at.slice(11)} ${e.event}${e.why ? ` (${e.why})` : ''}${e.windows ? ` ${e.open ? 'open' : 'closed'} [${e.windows.map((w) => num(w.replace(' pinned', ' p').replace(' collapsed', ' c'))).join(' ')}]` : ''}${e.added ? ` added [${e.added.map(num).join(' ')}] skipped [${(e.skipped ?? []).map(num).join(' ')}] failed ${JSON.stringify(e.failed)} ok ${e.ok}` : ''}`);
     r.endAt = ((tEnd - t0) / 1000).toFixed(2);
-    log(`${r.ok ? 'PASS' : 'LOST'} ${name}: before ${r.before} | after ${r.after} | saved ${r.saved}${r.lost.length ? ` | LOST ${r.lost.join(', ')}` : ''}${r.lostFromSave.length ? ` | LOST FROM SAVE ${r.lostFromSave.join(', ')}` : ''}${r.extra.length ? ` | extra ${r.extra.join(', ')}` : ''}${r.order ? '' : ' | order differs'}${r.pins === false ? ' | pins differ' : ''} (ended by ${r.how})`);
-    if (!r.ok || process.env.STRESS_VERBOSE) { log(`  trace (s from the scenario's start; Roam ended at ${r.endAt}):`); for (const l of r.trace.slice(-400)) console.log(`    ${l}`); log('  debug log:'); for (const l of r.debug) console.log(`    ${l}`); }
+    log(`${r.ok ? 'PASS' : 'LOST'} ${name}: before ${r.before} | after ${r.after} | saved ${r.saved}${r.lost.length ? ` | LOST ${r.lost.join(', ')}` : ''}${r.lostFromSave.length ? ` | LOST FROM SAVE ${r.lostFromSave.join(', ')}` : ''}${r.extra.length ? ` | extra ${r.extra.join(', ')}` : ''}${r.order ? '' : ' | order differs'}${r.pins === false ? ' | pins differ' : ''}${r.odd.length ? ` | ODD: ${r.odd.join('; ')}` : ''} (ended by ${r.how})`);
+    if (!r.ok || r.odd.length || process.env.STRESS_VERBOSE) { log(`  trace (s from the scenario's start; Roam ended at ${r.endAt}):`); for (const l of r.trace.slice(-400)) console.log(`    ${l}`); log('  debug log:'); for (const l of r.debug) console.log(`    ${l}`); }
     if (!r.ok) await shot(`lost-${name.replace(/\W+/g, '-').toLowerCase().slice(0, 60)}`);
   } catch (e) {
     r.error = e.message.split('\n')[0];
@@ -369,18 +394,18 @@ async function main() {
 }
 
 function writeResults(failure) {
-  const lost = results.filter((r) => r.ok === false), errors = results.filter((r) => r.error);
+  const lost = results.filter((r) => r.ok === false), errors = results.filter((r) => r.error), odd = results.filter((r) => r.odd?.length);
   const lines = [
-    `# Stress run: ${lost.length ? `${lost.length} of ${results.length} scenarios LOST windows` : `no window lost in ${results.length} scenarios`}${errors.length ? `, ${errors.length} did not run through` : ''}`, '',
-    `Commit ${process.env.GITHUB_SHA?.slice(0, 7) ?? 'local'}, graph \`${GRAPH}\`${autopinLoaded ? ', Autopin loaded from G on' : ''}${copy2Loaded ? ', second copy from H on' : ''}.`, '',
+    `# Stress run: ${lost.length ? `${lost.length} of ${results.length} scenarios LOST windows` : `no window lost in ${results.length} scenarios`}${odd.length ? `, ${odd.length} had a window go out of the sidebar by itself or added twice` : ''}${errors.length ? `, ${errors.length} did not run through` : ''}`, '',
+    `Commit ${process.env.GITHUB_SHA?.slice(0, 7) ?? 'local'}${process.env.STRESS_BUILD ? `, the extension as built at ${process.env.STRESS_BUILD}` : ''}, graph \`${GRAPH}\`${autopinLoaded ? ', Autopin loaded from G on' : ''}${copy2Loaded ? ', second copy from H on' : ''}.`, '',
     failure ? `**Stopped early:** ${failure}\n` : '',
-    '| Scenario | Ended by | Before | After the start | Saved | Lost | Lost from the save |', '|---|---|---|---|---|---|---|',
-    ...results.map((r) => r.error ? `| ${r.name} | ${r.how} | | **did not run:** ${r.error} | | | |`
-      : `| ${r.name} | ${r.how} | ${r.before} | ${r.after}${r.order ? '' : ' (order differs)'} | ${r.saved} | ${r.lost.length ? `**${r.lost.join(', ')}**` : ''} | ${r.lostFromSave.length ? `**${r.lostFromSave.join(', ')}**` : ''} |`), '',
+    '| Scenario | Ended by | Before | After the start | Saved | Lost | Lost from the save | On the way |', '|---|---|---|---|---|---|---|---|',
+    ...results.map((r) => r.error ? `| ${r.name} | ${r.how} | | **did not run:** ${r.error} | | | | |`
+      : `| ${r.name} | ${r.how} | ${r.before} | ${r.after}${r.order ? '' : ' (order differs)'} | ${r.saved} | ${r.lost.length ? `**${r.lost.join(', ')}**` : ''} | ${r.lostFromSave.length ? `**${r.lostFromSave.join(', ')}**` : ''} | ${r.odd?.length ? `**${r.odd.join('; ')}**` : ''} |`), '',
   ];
   fs.writeFileSync(path.join(OUT, 'STRESS.md'), lines.join('\n'));
   for (const r of results) if (r.trace) fs.writeFileSync(path.join(OUT, `${r.name.replace(/\W+/g, '-').toLowerCase().slice(0, 80)}.txt`), [`${r.name}: ${r.ok ? 'pass' : 'LOST'}`, `before ${r.before}; after ${r.after}; saved ${r.saved}; Roam ended at ${r.endAt} s by ${r.how}`, '', 'trace:', ...r.trace, '', 'debug log:', ...r.debug].join('\n'));
-  return { lost: lost.length, errors: errors.length };
+  return { lost: lost.length, errors: errors.length, odd: odd.length };
 }
 
 let failure = '';
@@ -391,4 +416,5 @@ stopServing();
 const sum = writeResults(failure);
 console.log(fs.readFileSync(path.join(OUT, 'STRESS.md'), 'utf8'));
 log(sum.lost ? `${sum.lost} SCENARIOS LOST WINDOWS` : 'no window lost');
+if (sum.odd) log(`${sum.odd} SCENARIOS HAD A WINDOW GO OUT BY ITSELF OR ADDED TWICE`);
 process.exit(sum.lost || failure ? 1 : 0);

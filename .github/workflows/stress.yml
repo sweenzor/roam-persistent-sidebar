@@ -19,6 +19,9 @@ on:
       only:
         description: Run only the scenarios whose name matches this regular expression
         required: false
+      build:
+        description: Commit whose committed extension.js to load in place of this branch's build (for example the one a report was made on)
+        required: false
       os:
         description: Where to run it
         type: choice
@@ -41,6 +44,7 @@ jobs:
     timeout-minutes: 150
     env:
       ROAM_VERSION: 0.0.42
+      STRESS_BUILD: ${{ inputs.build }}
       ROAM_DEB_SHA512: x9Ln56V7TlDO6zDcXK0AKDeAmz5LSX1oWpKbV6w7CUzbMc/LESJ7qLQs0Ap/nPpwPCf7jUypd0LS05SsJbD/HA==
       OUT: ${{ github.workspace }}/stress-out
     steps:
@@ -74,6 +78,12 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
+          if [ -n "$STRESS_BUILD" ]; then
+            git fetch --quiet origin "$STRESS_BUILD"
+            mkdir -p "$RUNNER_TEMP/old-build"
+            for f in extension.js README.md CHANGELOG.md; do git show "$STRESS_BUILD:$f" > "$RUNNER_TEMP/old-build/$f"; done
+            echo "DIST=$RUNNER_TEMP/old-build" >> "$GITHUB_ENV"
+          fi
 
       # Group G of stress.mjs loads Autopin (sweenzor/roam-autopin, its committed build on main) beside this one.
       - name: Fetch Autopin's build
@@ -137,6 +147,7 @@ jobs:
     timeout-minutes: 75
     env:
       ROAM_VERSION: 0.0.43
+      STRESS_BUILD: ${{ inputs.build }}
       ROAM_ZIP_SHA512: pI/26BAzwiZGit8NySmJI0muftbqdzwTRlv2DtrlD/t3V/34iBpR4w2OhQvsdrsnN68HHs25CJ3LKeqRpiy2Jg==
       OUT: ${{ github.workspace }}/stress-out
     steps:
@@ -170,6 +181,12 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
+          if [ -n "$STRESS_BUILD" ]; then
+            git fetch --quiet origin "$STRESS_BUILD"
+            mkdir -p "$RUNNER_TEMP/old-build"
+            for f in extension.js README.md CHANGELOG.md; do git show "$STRESS_BUILD:$f" > "$RUNNER_TEMP/old-build/$f"; done
+            echo "DIST=$RUNNER_TEMP/old-build" >> "$GITHUB_ENV"
+          fi
 
       - name: Fetch Autopin's build
         if: steps.creds.outputs.ok == 'true'
