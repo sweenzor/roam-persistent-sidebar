@@ -19,6 +19,11 @@ on:
       only:
         description: Run only the scenarios whose name matches this regular expression
         required: false
+      os:
+        description: Where to run it
+        type: choice
+        options: [mac, linux]
+        default: mac
 
 permissions:
   contents: read
@@ -30,7 +35,8 @@ concurrency:
 
 jobs:
   stress:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # A push runs the macOS job below (Matthew's Roam is on a Mac); this one runs by hand.
+    if: github.event_name == 'workflow_dispatch' && inputs.os == 'linux'
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
@@ -124,3 +130,90 @@ jobs:
           path: stress-out/
           if-no-files-found: ignore
           retention-days: 14
+
+  # The same on macOS, in Roam's Mac app: quit through the Roam Research menu, Cmd+Q, the window's red
+  # button (the app stays running) and the quit event, all through System Events.
+  stress-mac:
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'workflow_dispatch' && inputs.os != 'linux')
+    runs-on: macos-15
+    timeout-minutes: 75
+    env:
+      ROAM_VERSION: 0.0.43
+      ROAM_ZIP_SHA512: pI/26BAzwiZGit8NySmJI0muftbqdzwTRlv2DtrlD/t3V/34iBpR4w2OhQvsdrsnN68HHs25CJ3LKeqRpiy2Jg==
+      OUT: ${{ github.workspace }}/stress-out
+    steps:
+      - name: Check for the Roam test account secrets
+        id: creds
+        env:
+          HAS_EMAIL: ${{ secrets.ROAM_EMAIL != '' }}
+          HAS_PASSWORD: ${{ secrets.ROAM_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_EMAIL" = true ] && [ "$HAS_PASSWORD" = true ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped: add the ROAM_EMAIL and ROAM_PASSWORD repository secrets to run the extension in real Roam."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Build the extension
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Fetch Autopin's build
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/autopin"
+          for f in extension.js README.md CHANGELOG.md; do
+            curl -fsSL -o "$RUNNER_TEMP/autopin/$f" "https://raw.githubusercontent.com/sweenzor/roam-autopin/main/$f"
+          done
+
+      - name: Cache the Roam app
+        if: steps.creds.outputs.ok == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/roam-zip
+          key: roam-mac-arm64-${{ env.ROAM_VERSION }}
+
+      - name: Install Roam and Playwright
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          mkdir -p ~/roam-zip
+          zip=~/roam-zip/roam-${ROAM_VERSION}-arm64-mac.zip
+          [ -f "$zip" ] || curl -fsSL -o "$zip" "https://roam-electron-deploy.s3.us-east-2.amazonaws.com/Roam%20Research-${ROAM_VERSION}-arm64-mac.zip"
+          [ "$(openssl dgst -sha512 -binary "$zip" | base64 | tr -d '\n')" = "$ROAM_ZIP_SHA512" ] || { echo "The Roam download does not match its published checksum"; exit 1; }
+          mkdir -p "$RUNNER_TEMP/roam"
+          ditto -xk "$zip" "$RUNNER_TEMP/roam"
+          ls "$RUNNER_TEMP/roam"
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
+
+      - name: Stress the extension in real Roam
+        if: steps.creds.outputs.ok == 'true'
+        env:
+          ROAM_EMAIL: ${{ secrets.ROAM_EMAIL }}
+          ROAM_PASSWORD: ${{ secrets.ROAM_PASSWORD }}
+          ROAM_GRAPH: ${{ vars.ROAM_GRAPH || 'vault-spike-hosted' }}
+          AUTOPIN_DIST: ${{ runner.temp }}/autopin
+          # While the hunt is on, a push runs these groups only, with every trace printed.
+          STRESS_ONLY: ${{ inputs.only || '^A ' }}
+          STRESS_VERBOSE: '1'
+        run: |
+          export ROAM_BIN="$RUNNER_TEMP/roam/Roam Research.app/Contents/MacOS/Roam Research"
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node test/real-roam/stress.mjs
+
+      - name: Summary
+        if: always() && steps.creds.outputs.ok == 'true'
+        run: '[ -f "$OUT/STRESS.md" ] && cat "$OUT/STRESS.md" >> "$GITHUB_STEP_SUMMARY" || true'

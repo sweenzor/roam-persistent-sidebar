@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  roam, log, sleep, evalIn, serve, stopServing, launchRoam, quitRoam, quitLikeAPerson, waitFor, shot, signIn, openGraph, loadDevExtension,
+  roam, log, sleep, evalIn, MAC, serve, stopServing, launchRoam, quitRoam, quitLikeAPerson, waitFor, shot, signIn, openGraph, loadDevExtension,
   servedUrl, sb, clearSidebar, APP_URL,
 } from './roam.mjs';
 
@@ -170,6 +170,7 @@ const unslow = async (cdp) => { if (cdp) { await cdp.send('Emulation.setCPUThrot
 async function end(how) {
   if (how === 'reload') { await roam.page.reload(); await openGraph(GRAPH, { dismiss: false }); return 'reload'; }
   if (how === 'SIGTERM' || how === 'SIGKILL') { await quitRoam(how); return how; }
+  if (how === 'appquit' && !MAC) return quitLikeAPerson('menu');
   return quitLikeAPerson(how);
 }
 /** Waits until the sidebar has not changed for `quiet` ms (the restore is over), at most `max`. */
@@ -309,7 +310,7 @@ async function main() {
   } });
 
   // ----- A. Plain: nothing pinned, each way of ending Roam.
-  for (const how of ['menu', 'keys', 'close', 'SIGTERM', 'SIGKILL', 'reload']) await scenario(`A thirteen unpinned blocks, ended by ${how}`, { setup: all, how });
+  for (const how of ['menu', 'keys', 'close', ...(MAC ? ['appquit'] : []), 'SIGTERM', 'SIGKILL', 'reload']) await scenario(`A thirteen unpinned blocks, ended by ${how}`, { setup: all, how });
 
   // ----- B. A change just before the end: the save waits 300 ms after a change.
   for (const ms of [0, 100, 250, 400, 1000]) {
