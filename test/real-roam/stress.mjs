@@ -83,6 +83,20 @@ const TRACER = () => {
       if (d !== prev) { ev('state', JSON.parse(d)); prev = d; }
     } catch (e) { ev('error', e.message); }
   }, 15);
+  // Roam's own stored list of pinned windows (the user's settings in the graph, `right-sidebar-pinned`),
+  // which Roam reads when it next starts: every 100 ms, when it changed.
+  let prevPinned = null;
+  setInterval(() => {
+    try {
+      const q = window.roamAlphaAPI?.data?.q;
+      if (!q) return;
+      const all = JSON.stringify(q('[:find ?s :where [_ :user/settings ?s]]') ?? []);
+      const at = all.indexOf('right-sidebar-pinned');
+      const ids = at < 0 ? null : [...new Set(all.slice(at).match(/sidebar-(?:block|outline|mentions|graph|search-query)-[\w-]+/g) ?? [])].map((id) => id.replace(/^sidebar-/, '').replace('-', ':'));
+      const d = JSON.stringify(ids);
+      if (d !== prevPinned) { ev('roam-pinned', ids ?? 'no setting'); prevPinned = d; }
+    } catch (e) { if (prevPinned !== 'error') { ev('roam-pinned', `error ${e.message}`); prevPinned = 'error'; } }
+  }, 100);
   for (const type of ['beforeunload', 'pagehide', 'hashchange', 'visibilitychange']) {
     window.addEventListener(type, () => { ev(type, type === 'hashchange' ? location.hash : document.visibilityState); if (type !== 'visibilitychange') flush(); }, true);
   }
@@ -134,6 +148,7 @@ function traceLines(trace, t0) {
   return trace.map(([t, kind, d]) => {
     const at = `${((t - t0) / 1000).toFixed(2)}`;
     if (kind === 'state' || kind === 'save') return `${at} ${kind} ${Array.isArray(d) ? `${d[0]} [${d[1].map(num).join(' ')}]` : d}`;
+    if (kind === 'roam-pinned') return `${at} Roam's stored pinned list ${Array.isArray(d) ? `[${d.map(num).join(' ')}]` : d}`;
     if (kind === 'call' || kind === 'done' || kind === 'failed' || kind === 'threw') return `${at} ${kind} ${d[0]} ${num(d[1])}${d[2] ? ` (${d[2]})` : ''}`;
     return `${at} ${kind} ${typeof d === 'string' ? d : JSON.stringify(d)}`;
   });
@@ -256,6 +271,42 @@ async function main() {
   log('windows:', K.join(', '));
   const all = () => fill(K);
   const allPinned = () => fill(K, { pin: true });
+  const pinnedThenStart = async () => { await allPinned(); await end('menu'); await start(); await settled(); };
+
+  // ----- S. Roam's own stored list of pinned windows is behind the sidebar when Roam ends. Matthew
+  // (2026-12-04) unpinned thirteen one by one over 28 s and the two lost at the next start were the
+  // first two he unpinned: a stored list that still held the other eleven as pinned would fit.
+  /** Thirteen in the sidebar, the top eleven pinned through a start, so Roam's stored list is those eleven. */
+  const elevenPinnedThenStart = async () => {
+    await all();
+    await api('for (const k of arg) { await sb.pinWindow({ window: w(k) }); await new Promise((r) => setTimeout(r, 150)); }', K.slice(0, 11));
+    await sleep(6000);
+    await end('menu'); await start(); await settled();
+  };
+  /** Rewrites the save as if all had been unpinned, without touching the sidebar: Roam's stored list stays as it is. */
+  const saveAllUnpinned = () => evalIn((key) => { const s = JSON.parse(localStorage.getItem(key)); for (const x of s.windows) x.pinned = false; s.t = Date.now(); localStorage.setItem(key, JSON.stringify(s)); }, KEY);
+  for (const [how, slow] of [['SIGKILL', 1], ['menu', 1], ['SIGKILL', 6]]) {
+    await scenario(`S the save says thirteen unpinned, Roam's stored list says eleven pinned, ended by ${how}${slow > 1 ? `, start slowed ${slow} times` : ''}`, { how, slow, setup: async () => { await elevenPinnedThenStart(); await saveAllUnpinned(); await sleep(2500); return K; } });
+  }
+  await scenario("S the save says thirteen unpinned, Roam's stored list says the bottom eleven pinned, killed", { how: 'SIGKILL', setup: async () => {
+    await all();
+    await api('for (const k of arg) { await sb.pinWindow({ window: w(k) }); await new Promise((r) => setTimeout(r, 150)); }', K.slice(2));
+    await sleep(6000); await end('menu'); await start(); await settled(); await saveAllUnpinned(); await sleep(2500); return K;
+  } });
+  // The same by hand, with the times from Matthew's log (ms between his thirteen unpins), then File > Quit.
+  const GAPS = [4362, 3760, 2968, 1068, 2800, 1983, 1024, 2855, 1291, 2432, 1910, 1820];
+  for (const wait of [0, 700, 2000, 5000]) {
+    await scenario(`S thirteen pinned through a start, unpinned bottom first at Matthew's pace, File > Quit ${wait} ms after the last`, { setup: async () => {
+      await pinnedThenStart();
+      await api('const ks = [...arg.keys].reverse(); for (const [i, k] of ks.entries()) { await sb.unpinWindow({ window: w(k) }); if (i < arg.gaps.length) await new Promise((r) => setTimeout(r, arg.gaps[i])); }', { keys: K, gaps: GAPS });
+      await sleep(wait); return K;
+    } });
+  }
+  await scenario("S thirteen pinned through a start, unpinned bottom first at Matthew's pace, killed at once", { how: 'SIGKILL', setup: async () => {
+    await pinnedThenStart();
+    await api('const ks = [...arg.keys].reverse(); for (const [i, k] of ks.entries()) { await sb.unpinWindow({ window: w(k) }); if (i < arg.gaps.length) await new Promise((r) => setTimeout(r, arg.gaps[i])); }', { keys: K, gaps: GAPS });
+    return K;
+  } });
 
   // ----- A. Plain: nothing pinned, each way of ending Roam.
   for (const how of ['menu', 'keys', 'close', 'SIGTERM', 'SIGKILL', 'reload']) await scenario(`A thirteen unpinned blocks, ended by ${how}`, { setup: all, how });
@@ -273,7 +324,6 @@ async function main() {
 
   // ----- C. Matthew's case: all thirteen pinned for a while (a start with them pinned, so Roam keeps
   // them itself), then all unpinned bottom first, then File > Quit.
-  const pinnedThenStart = async () => { await allPinned(); await end('menu'); await start(); await settled(); };
   for (const [label, wait] of [['at once', 0], ['1 s later', 1000], ['20 s later', 20000]]) {
     await scenario(`C thirteen pinned through a start, unpinned bottom first, File > Quit ${label}`, { setup: async () => { await pinnedThenStart(); await unpinBottomUp(K); await sleep(wait); return K; } });
   }

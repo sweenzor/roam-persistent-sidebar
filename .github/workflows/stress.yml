@@ -103,7 +103,9 @@ jobs:
           ROAM_PASSWORD: ${{ secrets.ROAM_PASSWORD }}
           ROAM_GRAPH: ${{ vars.ROAM_GRAPH || 'vault-spike-hosted' }}
           AUTOPIN_DIST: ${{ runner.temp }}/autopin
-          STRESS_ONLY: ${{ inputs.only }}
+          # While the hunt is on, a push runs the newest group only (S), with every trace printed.
+          STRESS_ONLY: ${{ inputs.only || '^S ' }}
+          STRESS_VERBOSE: '1'
         run: |
           Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
           export DISPLAY=:99
