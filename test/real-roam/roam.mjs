@@ -209,11 +209,16 @@ export async function signIn(email, password) {
 }
 /** Opens the graph; `dismiss` presses Escape on any dialog then (to the page, a key a person pressed). */
 export async function openGraph(graph, { dismiss = true } = {}) {
-  if (!roam.page.url().includes(`#/app/${graph}`)) await roam.page.goto(`${APP_URL}/${graph}`);
+  // Only the part after # changes: the address Roam's app started with (its query differs by platform) stays.
+  if (!roam.page.url().includes(`#/app/${graph}`)) await evalIn((g) => { location.hash = `#/app/${g}`; }, graph);
   await waitFor(`graph ${graph} to load`, () => evalIn(() => {
     if (/error loading your graph/i.test(document.body.innerText)) throw new Error('graph error');
     return !!(window.roamAlphaAPI?.data?.q && document.querySelector('.roam-main .roam-article, .roam-main .roam-log-container, .rm-title-display'));
-  }), 180000);
+  }), 180000).catch(async (e) => {
+    // What the window shows instead, with anything like an email address taken out.
+    const seen = await evalIn(() => `${location.href.replace(/^[^#]*/, (u) => u.replace(/[^/?&=#:.\w-]/g, ''))} | api ${!!window.roamAlphaAPI} | ${document.body.innerText.replace(/\S+@\S+/g, '<email>').replace(/\s+/g, ' ').slice(0, 500)}`).catch((e2) => `(page not readable: ${e2.message.split('\n')[0]})`);
+    throw new Error(`${e.message}; the window shows: ${seen}`);
+  });
   roam.signedIn = true;
   if (dismiss) await dismissDialogs();
   log('graph open');
