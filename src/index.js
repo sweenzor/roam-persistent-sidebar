@@ -2,7 +2,7 @@
 // collapsed or pinned, and whether the sidebar is open, and puts them all back when Roam starts again.
 import { readWindows, restore, sameState } from './sidebar.js';
 import { createStore } from './store.js';
-import { changes, createLog, LOG_PAGE } from './log.js';
+import { changes, createLog, describeWindow, missed, LOG_PAGE } from './log.js';
 import { brief, createDebug, localTime } from './debug.js';
 
 const TAG = '[persistent-sidebar]';
@@ -72,13 +72,12 @@ async function start(extensionAPI) {
   const saved = await store.load();
   if (stopped) return;
   debug('read save', saved ? { savedAt: saved.t ? localTime(new Date(saved.t)) : null, open: saved.open, windows: brief(saved.windows), now: seen() } : { save: null, now: seen() });
-  let restored = true;
+  let restored = true, result = null;
   if (saved) {
     // Restore only does what is missing, so it is run again while Roam is still bringing back a pinned
     // search, and after a step that failed (Roam not ready yet, say), three times at most.
     const deadline = Date.now() + PINNED_WAIT;
     for (let failures = 0; !stopped;) {
-      let result;
       try { result = await restore(api, saved, { cancelled: () => stopped, addPinnedSearches: Date.now() >= deadline }); } catch (e) { result = { ok: false, failed: [{ step: 'restore', error: e?.message ?? String(e) }] }; }
       restored = result.ok;
       debug('restore', { ok: result.ok, added: result.added, skipped: result.skipped, failed: result.failed, waiting: result.waiting, cancelled: result.cancelled, ...seen() });
@@ -97,6 +96,19 @@ async function start(extensionAPI) {
   // stays as it is, for the next start, until the sidebar is next changed by hand.
   if (restored) save(last, 'restored');
   else debug('save kept', { reason: 'the restore did not finish', ...seen() });
+  // A saved window that is not back is written to the sidebar log with the reason, when the log is on:
+  // otherwise a window lost at a start leaves nothing to go by. One whose page or block was not found
+  // is looked for again 20 s later, and a line says so if it is in the graph then.
+  if (saved && logging()) {
+    try {
+      log.add(missed(saved.windows ?? [], last.windows, result, titleOf));
+      const gone = (saved.windows ?? []).filter((w) => w.uid && !api.data.pull('[:block/uid]', [':block/uid', w.uid]));
+      if (gone.length) setTimeout(() => {
+        if (stopped || !logging()) return;
+        try { log.add(gone.filter((w) => api.data.pull('[:block/uid]', [':block/uid', w.uid])).map((w) => `Found in the graph 20 s after the start: ${describeWindow(w, titleOf)}`)); } catch (e) { console.warn(TAG, 'could not log:', e?.message ?? e); }
+      }, 20000);
+    } catch (e) { console.warn(TAG, 'could not log:', e?.message ?? e); }
+  }
   // What the sidebar looks like a little later, when Roam has settled (its own pinned windows, say).
   for (const ms of [5000, 20000]) setTimeout(() => { if (!stopped) debug(`${ms / 1000} s after the restore`, seen()); }, ms);
 

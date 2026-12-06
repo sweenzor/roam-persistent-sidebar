@@ -8,7 +8,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -16,6 +16,9 @@ const { chromium } = (() => { try { return require('playwright-core'); } catch {
 
 export const APP_URL = 'https://roamresearch.com/?server-port=3333#/app';
 const ROAM_BIN = process.env.ROAM_BIN || 'roam-research';
+/** macOS (Roam's .app, driven with osascript) or Linux (the .deb under Xvfb, driven with xdotool). */
+export const MAC = process.platform === 'darwin';
+const ROAM_APP = ROAM_BIN.replace(/\/Contents\/MacOS\/.*$/, '');
 const CDP_PORT = 9222, SERVE_PORT = 8766;
 export const EXT_URL = `http://127.0.0.1:${SERVE_PORT}/ci/`;
 /** The URL serve() gives the folder served under `prefix`. */
@@ -28,7 +31,9 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const roam = { browser: null, page: null, signedIn: false, out: null, logDir: null, shotN: 0 };
 export const evalIn = (fn, arg) => roam.page.evaluate(fn, arg);
 
+const cmdline = (pid) => { try { return MAC ? execFileSync('ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }) : fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8'); } catch { return ''; } };
 function roamPids() {
+  if (MAC) { try { return execFileSync('pgrep', ['-f', 'Roam Research.app/Contents/'], { encoding: 'utf8' }).split('\n').filter(Boolean); } catch { return []; } }
   return fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).filter((pid) => {
     try { return /Roam Research|roam-research/.test(fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8')); } catch { return false; }
   });
@@ -54,10 +59,13 @@ export function serve(dir, more = {}) {
 export const stopServing = () => server?.close();
 
 // ---------- Roam ----------
-export async function launchRoam() {
+/** Starts Roam. `profile`: a folder for a profile of its own, as Roam on another computer would have. */
+export async function launchRoam({ profile } = {}) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(ROAM_|GITHUB_TOKEN|ACTIONS_)/.test(k)));
   const out = fs.openSync(path.join(roam.logDir, 'roam.log'), 'a');
-  spawn(ROAM_BIN, ['--no-sandbox', `--remote-debugging-port=${CDP_PORT}`], { env, detached: true, stdio: ['ignore', out, out] }).unref();
+  // On a Mac the app stays running after its window is closed: then it is opened again, as from the Dock.
+  if (MAC && roamPids().length) execFileSync('open', ['-a', ROAM_APP]);
+  else spawn(ROAM_BIN, [...(MAC ? [] : ['--no-sandbox']), `--remote-debugging-port=${CDP_PORT}`, ...(profile ? [`--user-data-dir=${profile}`] : [])], { env, detached: true, stdio: ['ignore', out, out] }).unref();
   for (let i = 0; i < 90; i++) {
     try {
       const list = await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json();
@@ -83,11 +91,85 @@ export async function quitRoam(signal = 'SIGTERM', grace = 15000) {
   try { await roam.browser?.close(); } catch { /* already gone */ }
   roam.browser = null; roam.page = null;
   const pids = roamPids();
-  const main = pids.filter((pid) => { try { return !fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('--type='); } catch { return false; } });
+  const main = pids.filter((pid) => { const c = cmdline(pid); return c && !c.includes('--type='); });
   for (const pid of signal === 'SIGKILL' || !main.length ? pids : main) { try { process.kill(+pid, signal); } catch { /* gone */ } }
   for (let t = 0; t < grace && roamPids().length; t += 500) await sleep(500);
   for (const pid of roamPids()) { try { process.kill(+pid, 'SIGKILL'); } catch { /* gone */ } }
   await sleep(1000);
+}
+/** If Roam is asking "Close with unsaved changes?" (it holds a quit back while changes are not saved
+ *  yet), clicks Close, as a person would. True when the question was there. */
+async function answerUnsavedDialog() {
+  let b = null;
+  try {
+    b = await chromium.connectOverCDP(`http://127.0.0.1:${CDP_PORT}`, { timeout: 5000 });
+    const page = b.contexts()[0].pages().find((p) => p.url().includes('roamresearch.com') && !p.url().includes('sw.js'));
+    if (!page) return false;
+    return await page.evaluate(() => {
+      if (!/Close with unsaved changes\?/.test(document.body.innerText)) return false;
+      [...document.querySelectorAll('.bp3-overlay button, .bp3-dialog button, .bp3-alert button')].find((x) => x.textContent.trim() === 'Close')?.click();
+      return true;
+    });
+  } catch { return false; } finally { try { await b?.close(); } catch { /* gone */ } }
+}
+const osa = (...lines) => execFileSync('osascript', lines.flatMap((l) => ['-e', l]), { encoding: 'utf8', timeout: 20000 }).trim();
+/** Quits Roam the way a person does. Linux, through X (needs xdotool and a window manager): `menu`
+ *  clicks File > Quit with the mouse, `keys` clicks into the window and presses Ctrl+Q, `close` closes
+ *  the window. macOS, through System Events: `menu` clicks Roam Research > Quit Roam Research, `keys`
+ *  presses Cmd+Q, `close` clicks the window's red button (the app stays running, and the next
+ *  launchRoam() opens it again as from the Dock), `appquit` sends the app the quit event (what the Dock's
+ *  Quit does). Returns how Roam went: the way asked for, with a note when Roam asked about unsaved
+ *  changes, or 'SIGTERM' when that did not end it. */
+export async function quitLikeAPerson(how = 'menu', grace = 15000) {
+  const x = (...args) => execFileSync('xdotool', args, { encoding: 'utf8', env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' } }).trim();
+  try { await roam.browser?.close(); } catch { /* already gone */ }
+  roam.browser = null; roam.page = null;
+  let did = how;
+  try {
+    if (MAC) {
+      const front = ['tell application "System Events" to tell process "Roam Research" to set frontmost to true', 'delay 0.4'];
+      if (how === 'menu') {
+        try { osa(...front, 'tell application "System Events" to tell process "Roam Research" to click menu item "Quit Roam Research" of menu 1 of menu bar item "Roam Research" of menu bar 1'); } catch (e) {
+          log(`menu: ${e.message.split('\n').slice(0, 2).join(' ')}; items: ${(() => { try { return osa('tell application "System Events" to tell process "Roam Research" to get name of every menu item of menu 1 of menu bar item 2 of menu bar 1'); } catch (e2) { return e2.message.split('\n')[0]; } })()}`);
+          throw e;
+        }
+      } else if (how === 'keys') osa(...front, 'tell application "System Events" to keystroke "q" using command down');
+      else if (how === 'close') osa(...front, 'tell application "System Events" to tell process "Roam Research" to click (first button of window 1 whose subrole is "AXCloseButton")');
+      else osa('tell application "Roam Research" to quit');
+    } else {
+      const id = x('search', '--onlyvisible', '--class', 'roam').split('\n')[0];
+      const geo = x('getwindowgeometry', id);
+      const [, wx, wy] = geo.match(/Position: (\d+),(\d+)/).map(Number);
+      if (how === 'menu') {
+        x('mousemove', String(wx + 16), String(wy - 7), 'click', '1');
+        await sleep(700);
+        x('mousemove', String(wx + 32), String(wy + 72), 'click', '1');
+      } else if (how === 'keys') {
+        x('mousemove', String(wx + 250), String(wy + 30), 'click', '1'); // a blank part of Roam's top bar
+        await sleep(300);
+        x('key', 'ctrl+q');
+      } else x('windowclose', id);
+    }
+  } catch (e) {
+    log(`quit by ${how} failed: ${e.message.split('\n').slice(0, 2).join(' ')}`);
+    if (MAC && how !== 'appquit') { did = `appquit (${how} failed)`; try { osa('tell application "Roam Research" to quit'); } catch (e2) { log(`quit event failed: ${e2.message.split('\n')[0]}`); } }
+  }
+  if (MAC && how === 'close' && did === how) {
+    // The window goes, the app stays: wait until its window is gone from the debugging port.
+    for (let t = 0; t < 8000; t += 500) {
+      await sleep(500);
+      try { if (!(await (await fetch(`http://127.0.0.1:${CDP_PORT}/json`)).json()).some((p) => p.type === 'page' && p.url.includes('roamresearch.com'))) break; } catch { break; }
+    }
+    if (await answerUnsavedDialog()) { did += ' + Close in "unsaved changes"'; await sleep(3000); }
+    return roamPids().length ? `${did} (app still running)` : did;
+  }
+  let asked = false;
+  for (let t = 0; t < grace && roamPids().length; t += 250) {
+    await sleep(250);
+    if (!asked && t >= 3000 && t % 2000 < 250 && await answerUnsavedDialog()) { asked = true; did += ' + Close in "unsaved changes"'; }
+  }
+  if (roamPids().length) { did = `SIGTERM (${did} did not end it)`; await quitRoam('SIGTERM'); } else await sleep(1000);
+  return did;
 }
 export async function waitFor(label, fn, timeout = 30000, every = 250) {
   const t0 = Date.now();
@@ -126,14 +208,20 @@ export async function signIn(email, password) {
     .catch(() => { throw new Error('sign-in failed: check the ROAM_EMAIL and ROAM_PASSWORD secrets'); });
   log('signed in');
 }
-export async function openGraph(graph) {
-  if (!roam.page.url().includes(`#/app/${graph}`)) await roam.page.goto(`${APP_URL}/${graph}`);
+/** Opens the graph; `dismiss` presses Escape on any dialog then (to the page, a key a person pressed). */
+export async function openGraph(graph, { dismiss = true } = {}) {
+  // Only the part after # changes: the address Roam's app started with (its query differs by platform) stays.
+  if (!roam.page.url().includes(`#/app/${graph}`)) await evalIn((g) => { location.hash = `#/app/${g}`; }, graph);
   await waitFor(`graph ${graph} to load`, () => evalIn(() => {
     if (/error loading your graph/i.test(document.body.innerText)) throw new Error('graph error');
     return !!(window.roamAlphaAPI?.data?.q && document.querySelector('.roam-main .roam-article, .roam-main .roam-log-container, .rm-title-display'));
-  }), 180000);
+  }), 180000).catch(async (e) => {
+    // What the window shows instead, with anything like an email address taken out.
+    const seen = await evalIn(() => `${location.href.replace(/^[^#]*/, (u) => u.replace(/[^/?&=#:.\w-]/g, ''))} | api ${!!window.roamAlphaAPI} | ${document.body.innerText.replace(/\S+@\S+/g, '<email>').replace(/\s+/g, ' ').slice(0, 500)}`).catch((e2) => `(page not readable: ${e2.message.split('\n')[0]})`);
+    throw new Error(`${e.message}; the window shows: ${seen}`);
+  });
   roam.signedIn = true;
-  await dismissDialogs();
+  if (dismiss) await dismissDialogs();
   log('graph open');
 }
 export async function dismissDialogs() {

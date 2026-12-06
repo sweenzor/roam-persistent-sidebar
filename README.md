@@ -71,6 +71,7 @@ The lines are worded like the window headers in Roam's sidebar:
 | Open a block | `14:06 Opened ((block))`, as a block reference |
 | Pin a window | `14:07 Pinned [[Alfama]]` |
 | Unpin a window | `14:08 Unpinned [[Packing list]]` |
+| A saved window is not back after Roam starts | `09:02 Not restored [[Packing list]]: not found in the graph` |
 | Close the references to a page | `14:20 Closed References to: [[Sintra]]` |
 | Close a graph view | `14:21 Closed Graph of [[Lisbon trip]]` |
 | Close a search | ``14:21 Closed Search: `train` ``, with the search text as code |
