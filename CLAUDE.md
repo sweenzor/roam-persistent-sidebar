@@ -33,6 +33,9 @@ re-record it when a release changes what it shows. Then bump `source_commit` in 
 - `src/sidebar.js` pure read/restore logic over `roamAlphaAPI.ui.rightSidebar`.
 - `src/store.js` localStorage + IndexedDB (strict durability, survives SIGKILL); newer copy wins.
 - `src/log.js` sidebar log page writer.
+- `src/debug.js` debug log on the device (localStorage `persistent-sidebar-debug:<type>:<graph>`, last 200 entries, never the graph):
+  every load, read of the save, restore (added, skipped, failed), save (with why), `beforeunload`, `pagehide` and unload,
+  with local time and the windows then. Read it in the developer console; log there first when a window goes missing.
 - `src/index.js` lifecycle, MutationObserver on body -> debounced compare and save, settings panel.
 
 ## Rules from Roam's Depot review (#1552, 2026-11-24)

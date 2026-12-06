@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Debug log, kept on this computer and never written to the graph: the last 200 things the extension
+  did with the sidebar (each start, restore, save and quit) with the time and the windows. Read it in
+  the developer console: `JSON.parse(localStorage['persistent-sidebar-debug:hosted:<graph>'])`.
+
 - A window that Roam takes back right after the restore added it (no error, but not in the sidebar)
   now counts as not restored: the save keeps it and the restore tries again, where before the save
   could lose it.

@@ -50,10 +50,14 @@ export const sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 export async function restore(api, saved, { exists, cancelled = () => false, addPinnedSearches = false } = {}) {
   const sb = api.ui.rightSidebar;
   const has = exists ?? ((uid) => !!api.data.pull('[:block/uid]', [':block/uid', uid]));
-  const wanted = (saved.windows ?? []).filter((s) => s.type === 'search-query' ? !!s.query : !!s.uid && has(s.uid));
+  const usable = (s) => s.type === 'search-query' ? !!s.query : !!s.uid && has(s.uid);
+  const wanted = (saved.windows ?? []).filter(usable);
+  // Saved windows left out because their page or block was not found.
+  const skipped = (saved.windows ?? []).filter((s) => !usable(s)).map(windowKey);
   const failed = [];
   const waiting = [];
-  const result = () => ({ count: wanted.length, failed, waiting, cancelled: cancelled(), ok: !failed.length && !waiting.length && !cancelled() });
+  const added = [];
+  const result = () => ({ count: wanted.length, added, skipped, failed, waiting, cancelled: cancelled(), ok: !failed.length && !waiting.length && !cancelled() });
   /** One call to Roam. False when it failed or the restore was cancelled first. */
   const step = async (what, w, call) => {
     if (cancelled()) return false;
@@ -66,7 +70,7 @@ export async function restore(api, saved, { exists, cancelled = () => false, add
   for (const w of [...wanted].reverse()) {
     if (open.has(windowKey(w))) continue;
     if (w.type === 'search-query' && w.pinned && !addPinnedSearches) { waiting.push(windowKey(w)); continue; }
-    await step('add', w, () => sb.addWindow({ window: apiWindow(w) }));
+    if (await step('add', w, () => sb.addWindow({ window: apiWindow(w) }))) added.push(windowKey(w));
   }
   // Move the saved windows that are open to the top, in their saved order.
   const present = new Set(keysNow());
