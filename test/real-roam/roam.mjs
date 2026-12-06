@@ -126,15 +126,14 @@ export async function signIn(email, password) {
     .catch(() => { throw new Error('sign-in failed: check the ROAM_EMAIL and ROAM_PASSWORD secrets'); });
   log('signed in');
 }
-/** Opens the graph; `dismiss` presses Escape on any dialog then (a key a person pressed, to the page). */
-export async function openGraph(graph, { dismiss = true } = {}) {
+export async function openGraph(graph) {
   if (!roam.page.url().includes(`#/app/${graph}`)) await roam.page.goto(`${APP_URL}/${graph}`);
   await waitFor(`graph ${graph} to load`, () => evalIn(() => {
     if (/error loading your graph/i.test(document.body.innerText)) throw new Error('graph error');
     return !!(window.roamAlphaAPI?.data?.q && document.querySelector('.roam-main .roam-article, .roam-main .roam-log-container, .rm-title-display'));
   }), 180000);
   roam.signedIn = true;
-  if (dismiss) await dismissDialogs();
+  await dismissDialogs();
   log('graph open');
 }
 export async function dismissDialogs() {
