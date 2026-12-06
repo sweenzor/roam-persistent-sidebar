@@ -109,9 +109,7 @@ jobs:
           ROAM_PASSWORD: ${{ secrets.ROAM_PASSWORD }}
           ROAM_GRAPH: ${{ vars.ROAM_GRAPH || 'vault-spike-hosted' }}
           AUTOPIN_DIST: ${{ runner.temp }}/autopin
-          # While the hunt is on, a push runs the newest group only (S), with every trace printed.
-          STRESS_ONLY: ${{ inputs.only || '^S ' }}
-          STRESS_VERBOSE: '1'
+          STRESS_ONLY: ${{ inputs.only }}
         run: |
           Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
           export DISPLAY=:99
@@ -207,9 +205,7 @@ jobs:
           ROAM_PASSWORD: ${{ secrets.ROAM_PASSWORD }}
           ROAM_GRAPH: ${{ vars.ROAM_GRAPH || 'vault-spike-hosted' }}
           AUTOPIN_DIST: ${{ runner.temp }}/autopin
-          # While the hunt is on, a push runs these groups only, with every trace printed.
-          STRESS_ONLY: ${{ inputs.only || '^A ' }}
-          STRESS_VERBOSE: '1'
+          STRESS_ONLY: ${{ inputs.only }}
         run: |
           export ROAM_BIN="$RUNNER_TEMP/roam/Roam Research.app/Contents/MacOS/Roam Research"
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" node test/real-roam/stress.mjs
