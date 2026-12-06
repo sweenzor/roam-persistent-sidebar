@@ -134,6 +134,13 @@ async function main() {
   const ok1 = await restored(first);
   const after1 = await sidebarNow();
   check('After quitting and starting Roam again, every window is back in order, collapsed and pinned as it was', ok1, describe(after1));
+  // The debug log on the device says what happened: the quit, the save that was read, the restore.
+  const dbg = await evalIn((k) => JSON.parse(localStorage.getItem(k) ?? '[]'), KEY.replace('persistent-sidebar:', 'persistent-sidebar-debug:'));
+  const lastOf = (event) => dbg.findLast((e) => e.event === event);
+  const read = lastOf('read save');
+  check('The debug log holds the save that was read, with all five windows, and after it a restore that worked',
+    read?.windows?.length === 5 && lastOf('restore')?.ok === true && dbg.indexOf(lastOf('restore')) > dbg.indexOf(read),
+    dbg.slice(-8).map((e) => `${e.at.slice(11)} ${e.event}${e.why ? ` (${e.why})` : ''} ${e.windows?.length ?? ''}`).join(' | '));
   await shot('after-restart');
 
   // 3. Change it (close one, move one, collapse another, pin a second one, close the sidebar), then kill

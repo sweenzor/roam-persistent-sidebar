@@ -21,10 +21,13 @@ var sameState = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 async function restore(api, saved, { exists, cancelled = () => false, addPinnedSearches = false } = {}) {
   const sb = api.ui.rightSidebar;
   const has = exists ?? ((uid) => !!api.data.pull("[:block/uid]", [":block/uid", uid]));
-  const wanted = (saved.windows ?? []).filter((s) => s.type === "search-query" ? !!s.query : !!s.uid && has(s.uid));
+  const usable = (s) => s.type === "search-query" ? !!s.query : !!s.uid && has(s.uid);
+  const wanted = (saved.windows ?? []).filter(usable);
+  const skipped = (saved.windows ?? []).filter((s) => !usable(s)).map(windowKey);
   const failed = [];
   const waiting = [];
-  const result = () => ({ count: wanted.length, failed, waiting, cancelled: cancelled(), ok: !failed.length && !waiting.length && !cancelled() });
+  const added = [];
+  const result = () => ({ count: wanted.length, added, skipped, failed, waiting, cancelled: cancelled(), ok: !failed.length && !waiting.length && !cancelled() });
   const step = async (what, w, call) => {
     if (cancelled()) return false;
     try {
@@ -43,7 +46,7 @@ async function restore(api, saved, { exists, cancelled = () => false, addPinnedS
       waiting.push(windowKey(w));
       continue;
     }
-    await step("add", w, () => sb.addWindow({ window: apiWindow(w) }));
+    if (await step("add", w, () => sb.addWindow({ window: apiWindow(w) }))) added.push(windowKey(w));
   }
   const present = new Set(keysNow());
   for (const w of wanted) {
@@ -210,6 +213,30 @@ function createLog(api, pageTitle = () => LOG_PAGE) {
   };
 }
 
+// src/debug.js
+var DEBUG_MAX = 200;
+var brief = (windows = []) => windows.map((w) => `${w.type}:${w.type === "search-query" ? w.query : w.uid}${w.pinned ? " pinned" : ""}${w.collapsed ? " collapsed" : ""}`);
+function localTime(d = /* @__PURE__ */ new Date()) {
+  const p = (n, w = 2) => String(n).padStart(w, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+}
+function createDebug(key, { ls = globalThis.localStorage, max = DEBUG_MAX, now = () => /* @__PURE__ */ new Date() } = {}) {
+  const lsKey = `persistent-sidebar-debug:${key}`;
+  return (event, data = {}) => {
+    try {
+      let list = [];
+      try {
+        list = JSON.parse(ls.getItem(lsKey) ?? "[]");
+      } catch {
+      }
+      if (!Array.isArray(list)) list = [];
+      list.push({ at: localTime(now()), event, ...data });
+      ls.setItem(lsKey, JSON.stringify(list.slice(-max)));
+    } catch {
+    }
+  };
+}
+
 // src/index.js
 var TAG = "[persistent-sidebar]";
 var SAVE_DELAY = 300;
@@ -223,14 +250,28 @@ var stop = null;
 async function start(extensionAPI) {
   const api = window.roamAlphaAPI;
   const graph = api.graph ?? {};
-  const store = createStore(`${graph.type ?? "hosted"}:${graph.name ?? location.hash.split("/")[2] ?? ""}`);
+  const key = `${graph.type ?? "hosted"}:${graph.name ?? location.hash.split("/")[2] ?? ""}`;
+  const store = createStore(key);
+  const debug = createDebug(key);
+  const seen = () => {
+    try {
+      const s = current();
+      return { open: s.open, windows: brief(s.windows) };
+    } catch (e) {
+      return { error: e?.message ?? String(e) };
+    }
+  };
   let stopped = false, timer = null, last = null, observer = null;
   const log = createLog(api, () => extensionAPI?.settings?.get("log-page"));
   const logging = () => !!extensionAPI?.settings?.get("log");
   const titleOf = (uid) => api.data.pull("[:node/title]", [":block/uid", uid])?.[":node/title"] ?? null;
   const current = () => ({ open: sidebarOpen(), windows: readWindows(api.ui.rightSidebar) });
-  const save = (state) => store.save({ ...state, t: Date.now() });
-  const check = ({ quiet = false } = {}) => {
+  debug("load", { ...seen(), url: location.hash });
+  const save = (state, why) => {
+    debug("save", { why, open: state.open, windows: brief(state.windows) });
+    return store.save({ ...state, t: Date.now() });
+  };
+  const check = ({ quiet = false, why = "change" } = {}) => {
     timer = null;
     let now;
     try {
@@ -247,24 +288,28 @@ async function start(extensionAPI) {
       }
     }
     last = now;
-    save(now);
+    save(now, why);
   };
   const schedule = () => {
     if (!timer && !stopped) timer = setTimeout(check, SAVE_DELAY);
   };
   const flush = () => {
+    debug("beforeunload", { pending: !!timer, ...seen() });
     if (timer) {
       clearTimeout(timer);
-      check();
+      check({ why: "beforeunload" });
     }
   };
+  const pagehide = () => debug("pagehide", seen());
   stop = () => {
     if (stopped) return;
     observer?.disconnect();
     window.removeEventListener("beforeunload", flush);
+    window.removeEventListener("pagehide", pagehide);
+    debug("unload", { pending: !!timer, ...seen() });
     if (timer) {
       clearTimeout(timer);
-      check({ quiet: true });
+      check({ quiet: true, why: "unload" });
     }
     stopped = true;
     log.stop();
@@ -274,6 +319,7 @@ async function start(extensionAPI) {
   if (stopped) return;
   const saved = await store.load();
   if (stopped) return;
+  debug("read save", saved ? { savedAt: saved.t ? localTime(new Date(saved.t)) : null, open: saved.open, windows: brief(saved.windows), now: seen() } : { save: null, now: seen() });
   let restored = true;
   if (saved) {
     const deadline = Date.now() + PINNED_WAIT;
@@ -285,6 +331,7 @@ async function start(extensionAPI) {
         result = { ok: false, failed: [{ step: "restore", error: e?.message ?? String(e) }] };
       }
       restored = result.ok;
+      debug("restore", { ok: result.ok, added: result.added, skipped: result.skipped, failed: result.failed, waiting: result.waiting, cancelled: result.cancelled, ...seen() });
       if (restored || stopped) break;
       if (result.failed.length) {
         console.warn(TAG, `could not restore the sidebar (try ${++failures} of ${RESTORE_TRIES}):`, result.failed.map((f) => `${f.step}${f.window ? ` ${f.window}` : ""}: ${f.error}`).join("; "));
@@ -296,10 +343,15 @@ async function start(extensionAPI) {
   }
   if (stopped) return;
   last = current();
-  if (restored) save(last);
+  if (restored) save(last, "restored");
+  else debug("save kept", { reason: "the restore did not finish", ...seen() });
+  for (const ms of [5e3, 2e4]) setTimeout(() => {
+    if (!stopped) debug(`${ms / 1e3} s after the restore`, seen());
+  }, ms);
   observer = new MutationObserver(schedule);
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
   window.addEventListener("beforeunload", flush);
+  window.addEventListener("pagehide", pagehide);
 }
 function settingsPanel(extensionAPI) {
   extensionAPI?.settings?.panel?.create({

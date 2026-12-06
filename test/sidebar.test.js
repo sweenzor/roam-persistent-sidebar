@@ -194,3 +194,10 @@ test('a window Roam drops right after it was added is a failure, so the save is 
   assert.equal((await restore(f.api, saved, { exists: f.exists, addPinnedSearches: true })).ok, true);
   assert.deepEqual(readWindows(f.sb), saved.windows);
 });
+
+test('the result names the windows it added and the ones skipped because their page or block is gone', async () => {
+  const f = fakeApi(['p1', 'b1']);
+  const r = await restore(f.api, saved, { exists: f.exists, addPinnedSearches: true });
+  assert.deepEqual(r.added, ['search-query:todo', 'block:b1', 'outline:p1']);
+  assert.deepEqual(r.skipped, ['mentions:p2']);
+});
