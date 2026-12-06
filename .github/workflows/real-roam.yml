@@ -13,6 +13,7 @@ on:
       - 'src/**'
       - 'test/real-roam/**'
       - '!test/real-roam/screenshots.mjs'
+      - '!test/real-roam/stress.mjs'
       - 'package*.json'
       - '.github/workflows/real-roam.yml'
   workflow_dispatch:

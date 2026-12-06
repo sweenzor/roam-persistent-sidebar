@@ -8,7 +8,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -89,6 +89,32 @@ export async function quitRoam(signal = 'SIGTERM', grace = 15000) {
   for (const pid of roamPids()) { try { process.kill(+pid, 'SIGKILL'); } catch { /* gone */ } }
   await sleep(1000);
 }
+/** Quits Roam the way a person does, through X (needs xdotool and a window manager): `menu` clicks
+ *  File > Quit with the mouse, `keys` clicks into the window and presses Ctrl+Q, `close` closes the
+ *  window. Returns how Roam went: the way asked for, or 'SIGTERM' when that did not end it. */
+export async function quitLikeAPerson(how = 'menu', grace = 15000) {
+  const x = (...args) => execFileSync('xdotool', args, { encoding: 'utf8', env: { ...process.env, DISPLAY: process.env.DISPLAY || ':99' } }).trim();
+  try { await roam.browser?.close(); } catch { /* already gone */ }
+  roam.browser = null; roam.page = null;
+  let did = how;
+  try {
+    const id = x('search', '--onlyvisible', '--class', 'roam').split('\n')[0];
+    const geo = x('getwindowgeometry', id);
+    const [, wx, wy] = geo.match(/Position: (\d+),(\d+)/).map(Number);
+    if (how === 'menu') {
+      x('mousemove', String(wx + 16), String(wy - 7), 'click', '1');
+      await sleep(700);
+      x('mousemove', String(wx + 32), String(wy + 72), 'click', '1');
+    } else if (how === 'keys') {
+      x('mousemove', String(wx + 250), String(wy + 30), 'click', '1'); // a blank part of Roam's top bar
+      await sleep(300);
+      x('key', 'ctrl+q');
+    } else x('windowclose', id);
+  } catch (e) { log(`quit by ${how} failed: ${e.message.split('\n')[0]}`); }
+  for (let t = 0; t < grace && roamPids().length; t += 250) await sleep(250);
+  if (roamPids().length) { did = 'SIGTERM'; await quitRoam('SIGTERM'); } else await sleep(1000);
+  return did;
+}
 export async function waitFor(label, fn, timeout = 30000, every = 250) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeout) {
@@ -126,14 +152,15 @@ export async function signIn(email, password) {
     .catch(() => { throw new Error('sign-in failed: check the ROAM_EMAIL and ROAM_PASSWORD secrets'); });
   log('signed in');
 }
-export async function openGraph(graph) {
+/** Opens the graph; `dismiss` presses Escape on any dialog then (to the page, a key a person pressed). */
+export async function openGraph(graph, { dismiss = true } = {}) {
   if (!roam.page.url().includes(`#/app/${graph}`)) await roam.page.goto(`${APP_URL}/${graph}`);
   await waitFor(`graph ${graph} to load`, () => evalIn(() => {
     if (/error loading your graph/i.test(document.body.innerText)) throw new Error('graph error');
     return !!(window.roamAlphaAPI?.data?.q && document.querySelector('.roam-main .roam-article, .roam-main .roam-log-container, .rm-title-display'));
   }), 180000);
   roam.signedIn = true;
-  await dismissDialogs();
+  if (dismiss) await dismissDialogs();
   log('graph open');
 }
 export async function dismissDialogs() {

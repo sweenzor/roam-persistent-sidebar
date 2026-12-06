@@ -1,0 +1,124 @@
+# Stress run for data loss: many ways of changing the sidebar and ending Roam (File > Quit by mouse,
+# Ctrl+Q, closing the window, kill, reload, during a start, with Autopin, with two copies), each followed
+# by a start, with every sidebar call, change and save recorded. See test/real-roam/stress.mjs.
+# Runs by hand, and on a pull request that changes the stress script or this file.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions): ROAM_EMAIL and
+# ROAM_PASSWORD, for a Roam account that can open the test graph. Optional repository variable
+# ROAM_GRAPH (default vault-spike-hosted). Without the secrets, or on a pull request from a fork
+# (GitHub withholds secrets there), the run is skipped with a notice.
+name: Stress
+
+on:
+  pull_request:
+    paths:
+      - 'test/real-roam/stress.mjs'
+      - '.github/workflows/stress.yml'
+  workflow_dispatch:
+    inputs:
+      only:
+        description: Run only the scenarios whose name matches this regular expression
+        required: false
+
+permissions:
+  contents: read
+
+# One run at a time: every run signs in to the same account and graph.
+concurrency:
+  group: real-roam
+  cancel-in-progress: false
+
+jobs:
+  stress:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      ROAM_VERSION: 0.0.42
+      ROAM_DEB_SHA512: x9Ln56V7TlDO6zDcXK0AKDeAmz5LSX1oWpKbV6w7CUzbMc/LESJ7qLQs0Ap/nPpwPCf7jUypd0LS05SsJbD/HA==
+      OUT: ${{ github.workspace }}/stress-out
+    steps:
+      - name: Check for the Roam test account secrets
+        id: creds
+        env:
+          HAS_EMAIL: ${{ secrets.ROAM_EMAIL != '' }}
+          HAS_PASSWORD: ${{ secrets.ROAM_PASSWORD != '' }}
+        run: |
+          if [ "$HAS_EMAIL" = true ] && [ "$HAS_PASSWORD" = true ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Skipped: add the ROAM_EMAIL and ROAM_PASSWORD repository secrets to run the extension in real Roam."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        if: steps.creds.outputs.ok == 'true'
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Build the extension
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      # Group G of stress.mjs loads Autopin (sweenzor/roam-autopin, its committed build on main) beside this one.
+      - name: Fetch Autopin's build
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/autopin"
+          for f in extension.js README.md CHANGELOG.md; do
+            curl -fsSL -o "$RUNNER_TEMP/autopin/$f" "https://raw.githubusercontent.com/sweenzor/roam-autopin/main/$f"
+          done
+
+      - name: Cache the Roam installer
+        if: steps.creds.outputs.ok == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/roam-deb
+          key: roam-deb-${{ env.ROAM_VERSION }}
+
+      - name: Install Roam, Xvfb and Playwright
+        if: steps.creds.outputs.ok == 'true'
+        run: |
+          mkdir -p ~/roam-deb
+          deb=~/roam-deb/roam-research_${ROAM_VERSION}_amd64.deb
+          [ -f "$deb" ] || curl -fsSL -o "$deb" "https://roam-electron-deploy.s3.us-east-2.amazonaws.com/roam-research_${ROAM_VERSION}_amd64.deb"
+          echo "$(echo "$ROAM_DEB_SHA512" | base64 -d | od -An -v -tx1 | tr -d ' \n')  $deb" | sha512sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq "$deb" xvfb xdotool openbox
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright-core@1.63.0
+
+      - name: Stress the extension in real Roam
+        if: steps.creds.outputs.ok == 'true'
+        env:
+          ROAM_EMAIL: ${{ secrets.ROAM_EMAIL }}
+          ROAM_PASSWORD: ${{ secrets.ROAM_PASSWORD }}
+          ROAM_GRAPH: ${{ vars.ROAM_GRAPH || 'vault-spike-hosted' }}
+          AUTOPIN_DIST: ${{ runner.temp }}/autopin
+          STRESS_ONLY: ${{ inputs.only }}
+        run: |
+          Xvfb :99 -screen 0 1440x900x24 >/dev/null 2>&1 &
+          export DISPLAY=:99
+          sleep 1
+          openbox >/dev/null 2>&1 &
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node test/real-roam/stress.mjs
+
+      - name: Summary
+        if: always() && steps.creds.outputs.ok == 'true'
+        run: '[ -f "$OUT/STRESS.md" ] && cat "$OUT/STRESS.md" >> "$GITHUB_STEP_SUMMARY" || true'
+
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.creds.outputs.ok == 'true'
+        with:
+          name: stress-results
+          path: stress-out/
+          if-no-files-found: ignore
+          retention-days: 14
